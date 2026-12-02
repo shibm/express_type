@@ -28,6 +28,7 @@
       </div>
 
       <div class="titlebar-right">
+        <button id="btn-privacy" class="icon-btn active" title="Hidden from screen share (click to allow capture)" aria-label="Toggle Screen Share Privacy">🛡</button>
         <button id="btn-pin" class="icon-btn" title="Pin Always on Top" aria-label="Pin Always on Top">📌</button>
         <button id="btn-manager" class="icon-btn" title="All Notes (Cmd+L)" aria-label="All Notes">☰</button>
         <button id="btn-delete" class="icon-btn danger" title="Delete Note" aria-label="Delete Note">🗑</button>
@@ -51,6 +52,9 @@
         <button class="fmt-btn" data-cmd="italic" title="Italic (Cmd+I)"><i>I</i></button>
         <button class="fmt-btn" data-cmd="underline" title="Underline (Cmd+U)"><u>U</u></button>
         <button class="fmt-btn" data-cmd="insertUnorderedList" title="Bullet List">•</button>
+        <span class="toolbar-divider" aria-hidden="true"></span>
+        <button id="btn-mic" class="mic-btn" title="Voice Dictation (Speak to type)" aria-label="Voice Dictation">🎤</button>
+        <button id="btn-ai-voice" class="ai-btn" title="Ask Gemini by Voice (Click to speak, click again to get live answer)" aria-label="Ask Gemini by Voice">✨ AI</button>
       </div>
       <span id="save-status" class="save-status">Saved</span>
     </footer>

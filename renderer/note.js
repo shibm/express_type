@@ -6,19 +6,38 @@ const saveStatus = document.getElementById('save-status');
 const btnNew = document.getElementById('btn-new');
 const btnColor = document.getElementById('btn-color');
 const colorPopover = document.getElementById('color-popover');
+const btnPrivacy = document.getElementById('btn-privacy');
 const btnPin = document.getElementById('btn-pin');
 const btnManager = document.getElementById('btn-manager');
 const btnDelete = document.getElementById('btn-delete');
 const btnClose = document.getElementById('btn-close');
+const btnMic = document.getElementById('btn-mic');
+const btnAiVoice = document.getElementById('btn-ai-voice');
 
 let currentNote = null;
 let saveTimer = null;
+let recognition = null;
+let isListening = false;
+let aiRecorder = null;
+let aiAudioChunks = [];
+let aiStream = null;
+let isAiRecording = false;
+let isAiThinking = false;
+let activeAiRequestId = null;
+let activeAiTargetNode = null;
 
 function applyNoteState(note) {
   currentNote = note;
   document.body.dataset.theme = note.color || 'yellow';
-  btnPin.classList.toggle('active', Boolean(note.pinned));
-  btnPin.title = note.pinned ? 'Unpin from Top' : 'Pin Always on Top';
+  const isPinned = note.pinned !== false;
+  btnPin.classList.toggle('active', isPinned);
+  btnPin.title = isPinned ? 'Unpin from Top' : 'Pin Always on Top';
+
+  const isPrivate = note.privateMode !== false;
+  btnPrivacy.classList.toggle('active', isPrivate);
+  btnPrivacy.title = isPrivate
+    ? 'Hidden from screen share (click to allow capture)'
+    : 'Visible in screen share (click to hide)';
 }
 
 async function init() {
@@ -79,6 +98,12 @@ document.addEventListener('click', () => {
   colorPopover.classList.add('hidden');
 });
 
+// Toggle screen-share privacy (content protection)
+btnPrivacy.addEventListener('click', async () => {
+  const updated = await window.stickyAPI.togglePrivacy(noteId);
+  if (updated) applyNoteState(updated);
+});
+
 // Pin always on top
 btnPin.addEventListener('click', async () => {
   const updated = await window.stickyAPI.togglePin(noteId);
@@ -101,6 +126,253 @@ btnDelete.addEventListener('click', async () => {
 // Hide/Close window (keeps note in JSON)
 btnClose.addEventListener('click', () => {
   window.stickyAPI.closeNoteWindow(noteId);
+});
+
+// Focus editor and place caret at end if not already inside editor
+function focusEditorAtEnd() {
+  editor.focus();
+  const selection = window.getSelection();
+  if (!selection || !editor.contains(selection.anchorNode)) {
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }
+}
+
+function setListeningUI(active, statusText) {
+  isListening = active;
+  btnMic.classList.toggle('listening', active);
+  btnMic.title = active ? 'Stop Voice Dictation' : 'Voice Dictation (Speak instead of typing)';
+  if (statusText) {
+    saveStatus.textContent = statusText;
+  }
+}
+
+function startWebSpeechDictation() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    saveStatus.textContent = 'Speech not supported';
+    return;
+  }
+
+  if (isListening && recognition) {
+    recognition.stop();
+    return;
+  }
+
+  recognition = new SpeechRecognition();
+  recognition.continuous = true;
+  recognition.interimResults = false;
+  recognition.lang = navigator.language || 'en-US';
+
+  recognition.onstart = () => {
+    setListeningUI(true, 'Listening...');
+  };
+
+  recognition.onresult = (event) => {
+    let transcript = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      if (event.results[i].isFinal) {
+        transcript += event.results[i][0].transcript;
+      }
+    }
+    if (transcript.trim()) {
+      focusEditorAtEnd();
+      const prefix = editor.innerText && !editor.innerText.endsWith(' ') ? ' ' : '';
+      document.execCommand('insertText', false, `${prefix}${transcript.trim()}`);
+      scheduleSave();
+    }
+  };
+
+  recognition.onerror = (event) => {
+    setListeningUI(false, `Mic error: ${event.error}`);
+  };
+
+  recognition.onend = () => {
+    setListeningUI(false, 'Saved');
+  };
+
+  recognition.start();
+}
+
+btnMic.addEventListener('mousedown', (e) => {
+  e.preventDefault(); // keep editor focus/caret intact
+});
+
+btnMic.addEventListener('click', async () => {
+  focusEditorAtEnd();
+
+  if (isListening && recognition) {
+    recognition.stop();
+    return;
+  }
+
+  const res = await window.stickyAPI.startDictation();
+  if (!res || !res.ok) {
+    saveStatus.textContent =
+      res?.reason === 'microphone-denied'
+        ? 'Allow Mic in Settings'
+        : 'Dictation unavailable';
+    return;
+  }
+
+  if (res.mode === 'macos') {
+    btnMic.classList.add('listening');
+    saveStatus.textContent = 'Listening...';
+    setTimeout(() => {
+      btnMic.classList.remove('listening');
+      if (saveStatus.textContent === 'Listening...') {
+        saveStatus.textContent = 'Saved';
+      }
+    }, 3500);
+    return;
+  }
+
+  startWebSpeechDictation();
+});
+
+// --- Gemini Voice AI (Record audio -> Stream written answer live) ---
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+function stopAiMediaTracks() {
+  if (aiStream) {
+    aiStream.getTracks().forEach((t) => t.stop());
+    aiStream = null;
+  }
+}
+
+window.stickyAPI.onGeminiChunk(({ requestId, text }) => {
+  if (!requestId || requestId !== activeAiRequestId || !activeAiTargetNode) return;
+  activeAiTargetNode.textContent += text;
+  const wrap = editor.parentElement;
+  if (wrap) {
+    wrap.scrollTop = wrap.scrollHeight;
+  }
+  scheduleSave();
+});
+
+btnAiVoice.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+});
+
+btnAiVoice.addEventListener('click', async () => {
+  if (isAiThinking) return;
+
+  // Stop recording and send to Gemini
+  if (isAiRecording && aiRecorder) {
+    isAiRecording = false;
+    btnAiVoice.classList.remove('recording');
+    btnAiVoice.classList.add('thinking');
+    btnAiVoice.textContent = '✨ ...';
+    saveStatus.textContent = 'Thinking...';
+    aiRecorder.stop();
+    return;
+  }
+
+  // Start recording
+  const micPerm = await window.stickyAPI.ensureMicAccess();
+  if (!micPerm || !micPerm.ok) {
+    saveStatus.textContent = 'Allow Mic in Settings';
+    return;
+  }
+
+  try {
+    aiStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+      ? 'audio/webm;codecs=opus'
+      : 'audio/webm';
+
+    aiAudioChunks = [];
+    aiRecorder = new MediaRecorder(aiStream, { mimeType });
+
+    aiRecorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) {
+        aiAudioChunks.push(e.data);
+      }
+    };
+
+    aiRecorder.onstop = async () => {
+      stopAiMediaTracks();
+      const blob = new Blob(aiAudioChunks, { type: mimeType });
+      aiAudioChunks = [];
+
+      if (blob.size < 500) {
+        isAiThinking = false;
+        btnAiVoice.classList.remove('thinking');
+        btnAiVoice.textContent = '✨ AI';
+        saveStatus.textContent = 'Too short';
+        return;
+      }
+
+      isAiThinking = true;
+      const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      activeAiRequestId = requestId;
+
+      // Append a live streaming container inside the sticky note
+      const noteContext = (editor.innerText || '').trim();
+      const answerBlock = document.createElement('div');
+      answerBlock.style.marginTop = noteContext ? '8px' : '0';
+      const label = document.createElement('b');
+      label.textContent = '✨ ';
+      const textSpan = document.createElement('span');
+      textSpan.style.whiteSpace = 'pre-wrap';
+      answerBlock.appendChild(label);
+      answerBlock.appendChild(textSpan);
+      editor.appendChild(answerBlock);
+      activeAiTargetNode = textSpan;
+
+      saveStatus.textContent = 'Streaming...';
+
+      try {
+        const base64Audio = await blobToBase64(blob);
+        const result = await window.stickyAPI.askGeminiVoice({
+          requestId,
+          base64Audio,
+          mimeType,
+          noteContext,
+        });
+
+        if (!result || !result.ok) {
+          textSpan.textContent = `[Error: ${result?.error || 'Gemini request failed'}]`;
+          saveStatus.textContent = 'AI Error';
+        } else {
+          saveStatus.textContent = 'Saved';
+        }
+      } catch (err) {
+        textSpan.textContent = `[Error: ${err instanceof Error ? err.message : 'Failed'}]`;
+        saveStatus.textContent = 'AI Error';
+      } finally {
+        isAiThinking = false;
+        activeAiRequestId = null;
+        activeAiTargetNode = null;
+        btnAiVoice.classList.remove('thinking');
+        btnAiVoice.textContent = '✨ AI';
+        scheduleSave();
+      }
+    };
+
+    aiRecorder.start();
+    isAiRecording = true;
+    btnAiVoice.classList.add('recording');
+    btnAiVoice.textContent = '⏹ Stop';
+    saveStatus.textContent = 'Speak now...';
+  } catch (err) {
+    stopAiMediaTracks();
+    saveStatus.textContent = 'Mic unavailable';
+  }
 });
 
 // Keep synced if updated externally

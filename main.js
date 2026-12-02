@@ -1,6 +1,19 @@
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain, Menu, screen } = require('electron');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
+const { app, BrowserWindow, ipcMain, Menu, screen, session, systemPreferences } = require('electron');
 const { NotesStore } = require('./storage');
+
+let geminiClient = null;
+async function getGeminiClient() {
+  if (geminiClient) return geminiClient;
+  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is missing in .env');
+  }
+  const { GoogleGenAI } = await import('@google/genai');
+  geminiClient = new GoogleGenAI({ apiKey });
+  return geminiClient;
+}
 
 let store;
 const noteWindows = new Map();
@@ -24,6 +37,21 @@ function calculateNextNotePosition() {
   };
 }
 
+function applyAlwaysOnTop(win, pinned) {
+  if (!win || win.isDestroyed()) return;
+  if (pinned) {
+    win.setAlwaysOnTop(true, 'screen-saver');
+    if (process.platform === 'darwin') {
+      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    }
+  } else {
+    win.setAlwaysOnTop(false);
+    if (process.platform === 'darwin') {
+      win.setVisibleOnAllWorkspaces(false);
+    }
+  }
+}
+
 function createNoteWindow(note) {
   if (noteWindows.has(note.id)) {
     const existing = noteWindows.get(note.id);
@@ -42,6 +70,9 @@ function createNoteWindow(note) {
   const x = typeof bounds.x === 'number' ? bounds.x : fallbackPos.x;
   const y = typeof bounds.y === 'number' ? bounds.y : fallbackPos.y;
 
+  const isPinned = note.pinned !== false;
+  const isPrivate = note.privateMode !== false;
+
   const win = new BrowserWindow({
     width,
     height,
@@ -51,7 +82,7 @@ function createNoteWindow(note) {
     minHeight: 200,
     frame: false,
     resizable: true,
-    alwaysOnTop: Boolean(note.pinned),
+    alwaysOnTop: isPinned,
     show: false,
     backgroundColor: '#fff9c4',
     webPreferences: {
@@ -60,6 +91,9 @@ function createNoteWindow(note) {
       nodeIntegration: false,
     },
   });
+
+  applyAlwaysOnTop(win, isPinned);
+  win.setContentProtection(isPrivate);
 
   noteWindows.set(note.id, win);
 
@@ -209,7 +243,10 @@ function registerIpcHandlers() {
       const win = noteWindows.get(id);
       if (win && !win.isDestroyed()) {
         if (typeof patch.pinned === 'boolean') {
-          win.setAlwaysOnTop(patch.pinned);
+          applyAlwaysOnTop(win, patch.pinned);
+        }
+        if (typeof patch.privateMode === 'boolean') {
+          win.setContentProtection(patch.privateMode);
         }
         win.webContents.send('note:updated', updated);
       }
@@ -250,7 +287,21 @@ function registerIpcHandlers() {
     const updated = store.update(id, { pinned, skipTimestamp: true });
     const win = noteWindows.get(id);
     if (win && !win.isDestroyed()) {
-      win.setAlwaysOnTop(pinned);
+      applyAlwaysOnTop(win, pinned);
+    }
+    broadcastNotesChanged();
+    return updated;
+  });
+
+  ipcMain.handle('window:togglePrivacy', (_event, id) => {
+    const note = store.getById(id);
+    if (!note) return null;
+    const currentlyPrivate = note.privateMode !== false;
+    const privateMode = !currentlyPrivate;
+    const updated = store.update(id, { privateMode, skipTimestamp: true });
+    const win = noteWindows.get(id);
+    if (win && !win.isDestroyed()) {
+      win.setContentProtection(privateMode);
     }
     broadcastNotesChanged();
     return updated;
@@ -262,9 +313,88 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('app:storagePath', () => store.getStoragePath());
+
+  ipcMain.handle('dictation:start', async (event) => {
+    if (process.platform === 'darwin') {
+      const granted = await systemPreferences.askForMediaAccess('microphone');
+      if (!granted) {
+        return { ok: false, mode: 'macos', reason: 'microphone-denied' };
+      }
+
+      const win = BrowserWindow.fromWebContents(event.sender);
+      if (win && !win.isDestroyed()) {
+        win.focus();
+      }
+
+      Menu.sendActionToFirstResponder('startDictation:');
+      return { ok: true, mode: 'macos' };
+    }
+
+    return { ok: true, mode: 'webspeech' };
+  });
+
+  ipcMain.handle('gemini:ensureMic', async () => {
+    if (process.platform === 'darwin') {
+      const granted = await systemPreferences.askForMediaAccess('microphone');
+      return { ok: granted };
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('gemini:askVoice', async (event, payload) => {
+    const { requestId, base64Audio, mimeType, noteContext } = payload || {};
+    try {
+      const ai = await getGeminiClient();
+      const normalizedMime = (mimeType || 'audio/webm').split(';')[0].trim();
+
+      const promptText = noteContext && noteContext.trim()
+        ? `Current sticky note text:\n${noteContext.trim()}\n\nListen to the user's spoken question/request and write a concise, direct answer to append to the sticky note:`
+        : 'Listen to the user voice question or request and write a concise, direct answer for a sticky note:';
+
+      const stream = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        system_instruction:
+          'You are a fast, concise assistant inside a desktop Sticky Note. Listen to the audio and write a clear, helpful, direct written answer in plain text (use short bullet points when helpful, no markdown code fences or filler).',
+        input: [
+          { type: 'text', text: promptText },
+          { type: 'audio', data: base64Audio, mime_type: normalizedMime },
+        ],
+        stream: true,
+      });
+
+      for await (const chunk of stream) {
+        let text = '';
+        if (chunk.event_type === 'step.delta' && chunk.delta?.type === 'text') {
+          text = chunk.delta.text || '';
+        } else if (chunk.event_type === 'content.delta' && chunk.delta?.type === 'text') {
+          text = chunk.delta.text || '';
+        }
+
+        if (text && !event.sender.isDestroyed()) {
+          event.sender.send('gemini:chunk', { requestId, text });
+        }
+      }
+
+      return { ok: true };
+    } catch (err) {
+      console.error('Gemini voice error:', err);
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to get response from Gemini',
+      };
+    }
+  });
 }
 
 app.whenReady().then(() => {
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    if (permission === 'media') {
+      callback(true);
+      return;
+    }
+    callback(false);
+  });
+
   store = new NotesStore(app.getPath('userData'));
   setupMenu();
   registerIpcHandlers();
