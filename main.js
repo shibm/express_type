@@ -379,8 +379,10 @@ function registerIpcHandlers() {
         console.warn('gemini-3.5-transcribe fallback to direct audio:', transcribeErr.message);
       }
 
-      // Step 2: Local fast retrieval across all lines of knowledge.md (< 2ms)
-      const matchedSnippets = transcript ? knowledgeIndex.search(transcript, 4) : [];
+      // Step 2: Hybrid search (cached Gemini embeddings + BM25) across all lines of knowledge.md
+      const matchedSnippets = transcript
+        ? await knowledgeIndex.searchHybrid(ai, transcript, 4)
+        : [];
 
       const systemParts = [
         'You are an ultra-fast, concise assistant inside a desktop Sticky Note. Write a direct, crisp answer in plain text (short bullet points when helpful, no markdown code fences or filler).',
@@ -450,11 +452,14 @@ app.whenReady().then(() => {
   });
 
   store = new NotesStore(app.getPath('userData'));
+  knowledgeIndex.setCachePath(path.join(app.getPath('userData'), 'knowledge-embeddings.json'));
   setupMenu();
   registerIpcHandlers();
-  // Pre-warm Gemini SDK & local knowledge index in background
+  // Pre-warm Gemini SDK & incrementally sync embeddings for any new/edited knowledge.md chunks
   knowledgeIndex.refreshIfNeeded();
-  getGeminiClient().catch(() => {});
+  getGeminiClient()
+    .then((ai) => knowledgeIndex.syncEmbeddings(ai))
+    .catch(() => {});
 
   const openNotes = store.getAll().filter((n) => n.isOpen);
   if (openNotes.length > 0) {
