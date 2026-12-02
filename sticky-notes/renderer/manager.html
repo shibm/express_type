@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>Sticky Notes — All Notes</title>
+  <link rel="stylesheet" href="manager.css" />
+</head>
+<body>
+  <div class="manager-shell">
+    <header class="manager-header">
+      <div class="header-top">
+        <h1>Sticky Notes</h1>
+        <button id="btn-create" class="primary-btn" title="New Note (Cmd+N)">+ New Note</button>
+      </div>
+      <div class="search-wrap">
+        <input
+          id="search-input"
+          type="search"
+          placeholder="Search notes..."
+          autocomplete="off"
+        />
+      </div>
+    </header>
+
+    <main id="notes-list" class="notes-list"></main>
+
+    <footer class="manager-footer">
+      <span id="note-count">0 notes</span>
+      <span id="storage-path" class="storage-path" title="Local JSON storage file"></span>
+    </footer>
+  </div>
+
+  <script src="manager.js"></script>
+</body>
+</html>

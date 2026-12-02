@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>Sticky Note</title>
+  <link rel="stylesheet" href="note.css" />
+</head>
+<body data-theme="yellow">
+  <div class="note-shell">
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <button id="btn-new" class="icon-btn" title="New Note (Cmd+N)" aria-label="New Note">+</button>
+        <div class="color-picker-wrap">
+          <button id="btn-color" class="icon-btn" title="Change Color" aria-label="Change Color">
+            <span class="color-indicator"></span>
+          </button>
+          <div id="color-popover" class="color-popover hidden" role="menu">
+            <button class="swatch" data-color="yellow" title="Yellow" aria-label="Yellow"></button>
+            <button class="swatch" data-color="pink" title="Pink" aria-label="Pink"></button>
+            <button class="swatch" data-color="blue" title="Blue" aria-label="Blue"></button>
+            <button class="swatch" data-color="green" title="Green" aria-label="Green"></button>
+            <button class="swatch" data-color="purple" title="Purple" aria-label="Purple"></button>
+            <button class="swatch" data-color="dark" title="Charcoal Dark" aria-label="Dark"></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="titlebar-right">
+        <button id="btn-pin" class="icon-btn" title="Pin Always on Top" aria-label="Pin Always on Top">📌</button>
+        <button id="btn-manager" class="icon-btn" title="All Notes (Cmd+L)" aria-label="All Notes">☰</button>
+        <button id="btn-delete" class="icon-btn danger" title="Delete Note" aria-label="Delete Note">🗑</button>
+        <button id="btn-close" class="icon-btn" title="Hide Note (Keep in All Notes)" aria-label="Close Window">×</button>
+      </div>
+    </header>
+
+    <main class="editor-wrap">
+      <div
+        id="editor"
+        class="editor"
+        contenteditable="true"
+        spellcheck="true"
+        data-placeholder="Take a note..."
+      ></div>
+    </main>
+
+    <footer class="toolbar">
+      <div class="format-buttons">
+        <button class="fmt-btn" data-cmd="bold" title="Bold (Cmd+B)"><b>B</b></button>
+        <button class="fmt-btn" data-cmd="italic" title="Italic (Cmd+I)"><i>I</i></button>
+        <button class="fmt-btn" data-cmd="underline" title="Underline (Cmd+U)"><u>U</u></button>
+        <button class="fmt-btn" data-cmd="insertUnorderedList" title="Bullet List">•</button>
+      </div>
+      <span id="save-status" class="save-status">Saved</span>
+    </footer>
+  </div>
+
+  <script src="note.js"></script>
+</body>
+</html>

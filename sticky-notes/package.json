@@ -1,0 +1,13 @@
+{
+  "name": "sticky-notes-desktop",
+  "version": "1.0.0",
+  "description": "Lightweight offline-first desktop Sticky Notes app built with Electron, plain HTML/CSS/JS, and local JSON storage.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "check": "node --check main.js && node --check preload.js && node --check storage.js && node --check renderer/note.js && node --check renderer/manager.js"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}
