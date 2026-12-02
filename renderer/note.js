@@ -288,7 +288,7 @@ function startSilenceDetection(stream) {
 
   const data = new Uint8Array(analyser.fftSize);
   const SPEECH_THRESHOLD = 0.025;
-  const SILENCE_DURATION_MS = 1500;
+  const SILENCE_DURATION_MS = 750;
   const NO_SPEECH_TIMEOUT_MS = 10000;
 
   let hasSpoken = false;
@@ -368,7 +368,10 @@ btnAiVoice.addEventListener('click', async () => {
       : 'audio/webm';
 
     aiAudioChunks = [];
-    aiRecorder = new MediaRecorder(aiStream, { mimeType });
+    aiRecorder = new MediaRecorder(aiStream, {
+      mimeType,
+      audioBitsPerSecond: 16000,
+    });
 
     aiRecorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) {

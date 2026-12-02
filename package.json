@@ -5,7 +5,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "check": "node --check main.js && node --check preload.js && node --check storage.js && node --check renderer/note.js && node --check renderer/manager.js"
+    "check": "node --check main.js && node --check preload.js && node --check storage.js && node --check knowledge.js && node --check renderer/note.js && node --check renderer/manager.js"
   },
   "dependencies": {
     "@google/genai": "^3.5.0",

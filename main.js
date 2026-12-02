@@ -1,7 +1,12 @@
+const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
-const { app, BrowserWindow, ipcMain, Menu, screen, session, systemPreferences } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, screen, session, shell, systemPreferences } = require('electron');
 const { NotesStore } = require('./storage');
+const { KnowledgeIndex } = require('./knowledge');
+
+const KNOWLEDGE_PATH = path.join(__dirname, 'knowledge.md');
+const knowledgeIndex = new KnowledgeIndex(KNOWLEDGE_PATH);
 
 let geminiClient = null;
 async function getGeminiClient() {
@@ -204,6 +209,15 @@ function setupMenu() {
           accelerator: 'CmdOrCtrl+L',
           click: () => openManagerWindow(),
         },
+        {
+          label: 'Open Reference Doc (knowledge.md)',
+          click: () => {
+            if (!fs.existsSync(KNOWLEDGE_PATH)) {
+              fs.writeFileSync(KNOWLEDGE_PATH, '# Reference Notes\n\n', 'utf-8');
+            }
+            shell.openPath(KNOWLEDGE_PATH);
+          },
+        },
         { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit' },
       ],
@@ -347,18 +361,58 @@ function registerIpcHandlers() {
       const ai = await getGeminiClient();
       const normalizedMime = (mimeType || 'audio/webm').split(';')[0].trim();
 
-      const promptText = noteContext && noteContext.trim()
-        ? `Current sticky note text:\n${noteContext.trim()}\n\nListen to the user's spoken question/request and write a concise, direct answer to append to the sticky note:`
-        : 'Listen to the user voice question or request and write a concise, direct answer for a sticky note:';
+      // Step 1: Fast speech-to-text so we can search all of knowledge.md locally in < 2ms
+      let transcript = '';
+      try {
+        const transcribeRes = await ai.interactions.create({
+          model: 'gemini-3.5-transcribe',
+          input: [
+            {
+              type: 'audio',
+              data: base64Audio,
+              mime_type: normalizedMime,
+            },
+          ],
+        });
+        transcript = (transcribeRes.output_text || '').trim();
+      } catch (transcribeErr) {
+        console.warn('gemini-3.5-transcribe fallback to direct audio:', transcribeErr.message);
+      }
 
+      // Step 2: Local fast retrieval across all lines of knowledge.md (< 2ms)
+      const matchedSnippets = transcript ? knowledgeIndex.search(transcript, 4) : [];
+
+      const systemParts = [
+        'You are an ultra-fast, concise assistant inside a desktop Sticky Note. Write a direct, crisp answer in plain text (short bullet points when helpful, no markdown code fences or filler).',
+      ];
+      if (matchedSnippets.length > 0) {
+        systemParts.push(
+          `Use these relevant excerpts from the user's reference notes as your primary source:\n\n${matchedSnippets.join('\n\n---\n\n')}`
+        );
+      }
+
+      const input = transcript
+        ? noteContext && noteContext.trim()
+          ? `Current sticky note:\n${noteContext.trim()}\n\nUser question: ${transcript}`
+          : transcript
+        : [
+            {
+              type: 'text',
+              text: noteContext && noteContext.trim()
+                ? `Current sticky note:\n${noteContext.trim()}\n\nAnswer the user's spoken request concisely:`
+                : 'Answer the user voice request concisely:',
+            },
+            { type: 'audio', data: base64Audio, mime_type: normalizedMime },
+          ];
+
+      // Step 3: Stream concise answer using only the tiny relevant snippets
       const stream = await ai.interactions.create({
-        model: 'gemini-4-hydrogen',
-        system_instruction:
-          'You are a fast, concise assistant inside a desktop Sticky Note. Listen to the audio and write a clear, helpful, direct written answer in plain text (use short bullet points when helpful, no markdown code fences or filler).',
-        input: [
-          { type: 'text', text: promptText },
-          { type: 'audio', data: base64Audio, mime_type: normalizedMime },
-        ],
+        model: 'gemini-3.5-flash-lite',
+        system_instruction: systemParts.join('\n\n'),
+        generation_config: {
+          max_output_tokens: 300,
+        },
+        input,
         stream: true,
       });
 
@@ -398,6 +452,9 @@ app.whenReady().then(() => {
   store = new NotesStore(app.getPath('userData'));
   setupMenu();
   registerIpcHandlers();
+  // Pre-warm Gemini SDK & local knowledge index in background
+  knowledgeIndex.refreshIfNeeded();
+  getGeminiClient().catch(() => {});
 
   const openNotes = store.getAll().filter((n) => n.isOpen);
   if (openNotes.length > 0) {
