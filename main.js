@@ -11,7 +11,7 @@ async function getGeminiClient() {
     throw new Error('GEMINI_API_KEY is missing in .env');
   }
   const { GoogleGenAI } = await import('@google/genai');
-  geminiClient = new GoogleGenAI({ apiKey });
+  geminiClient = new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
   return geminiClient;
 }
 

@@ -21,6 +21,8 @@ let isListening = false;
 let aiRecorder = null;
 let aiAudioChunks = [];
 let aiStream = null;
+let aiAudioCtx = null;
+let aiVadInterval = null;
 let isAiRecording = false;
 let isAiThinking = false;
 let activeAiRequestId = null;
@@ -248,10 +250,85 @@ function blobToBase64(blob) {
 }
 
 function stopAiMediaTracks() {
+  if (aiVadInterval) {
+    clearInterval(aiVadInterval);
+    aiVadInterval = null;
+  }
+  if (aiAudioCtx) {
+    aiAudioCtx.close().catch(() => {});
+    aiAudioCtx = null;
+  }
   if (aiStream) {
     aiStream.getTracks().forEach((t) => t.stop());
     aiStream = null;
   }
+}
+
+function finishAiRecording() {
+  if (!isAiRecording || !aiRecorder) return;
+  isAiRecording = false;
+  btnAiVoice.classList.remove('recording');
+  btnAiVoice.classList.add('thinking');
+  btnAiVoice.textContent = '✨ ...';
+  saveStatus.textContent = 'Thinking...';
+  if (aiRecorder.state !== 'inactive') {
+    aiRecorder.stop();
+  }
+}
+
+function startSilenceDetection(stream) {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+
+  aiAudioCtx = new AudioCtx();
+  const source = aiAudioCtx.createMediaStreamSource(stream);
+  const analyser = aiAudioCtx.createAnalyser();
+  analyser.fftSize = 1024;
+  source.connect(analyser);
+
+  const data = new Uint8Array(analyser.fftSize);
+  const SPEECH_THRESHOLD = 0.025;
+  const SILENCE_DURATION_MS = 1500;
+  const NO_SPEECH_TIMEOUT_MS = 10000;
+
+  let hasSpoken = false;
+  let lastSpeechAt = Date.now();
+  const startedAt = Date.now();
+
+  aiVadInterval = setInterval(() => {
+    if (!isAiRecording) return;
+
+    analyser.getByteTimeDomainData(data);
+    let sumSq = 0;
+    for (let i = 0; i < data.length; i++) {
+      const normalized = (data[i] - 128) / 128;
+      sumSq += normalized * normalized;
+    }
+    const rms = Math.sqrt(sumSq / data.length);
+    const now = Date.now();
+
+    if (rms >= SPEECH_THRESHOLD) {
+      if (!hasSpoken) {
+        hasSpoken = true;
+        saveStatus.textContent = 'Hearing you...';
+      }
+      lastSpeechAt = now;
+    } else if (hasSpoken && now - lastSpeechAt >= SILENCE_DURATION_MS) {
+      finishAiRecording();
+    } else if (!hasSpoken && now - startedAt >= NO_SPEECH_TIMEOUT_MS) {
+      // No speech detected at all — stop cleanly without sending
+      isAiRecording = false;
+      btnAiVoice.classList.remove('recording');
+      btnAiVoice.textContent = '✨ AI';
+      saveStatus.textContent = 'No speech';
+      if (aiRecorder && aiRecorder.state !== 'inactive') {
+        aiRecorder.onstop = () => stopAiMediaTracks();
+        aiRecorder.stop();
+      } else {
+        stopAiMediaTracks();
+      }
+    }
+  }, 100);
 }
 
 window.stickyAPI.onGeminiChunk(({ requestId, text }) => {
@@ -271,14 +348,9 @@ btnAiVoice.addEventListener('mousedown', (e) => {
 btnAiVoice.addEventListener('click', async () => {
   if (isAiThinking) return;
 
-  // Stop recording and send to Gemini
+  // Stop recording manually and send to Gemini immediately
   if (isAiRecording && aiRecorder) {
-    isAiRecording = false;
-    btnAiVoice.classList.remove('recording');
-    btnAiVoice.classList.add('thinking');
-    btnAiVoice.textContent = '✨ ...';
-    saveStatus.textContent = 'Thinking...';
-    aiRecorder.stop();
+    finishAiRecording();
     return;
   }
 
@@ -368,7 +440,8 @@ btnAiVoice.addEventListener('click', async () => {
     isAiRecording = true;
     btnAiVoice.classList.add('recording');
     btnAiVoice.textContent = '⏹ Stop';
-    saveStatus.textContent = 'Speak now...';
+    saveStatus.textContent = 'Listening...';
+    startSilenceDetection(aiStream);
   } catch (err) {
     stopAiMediaTracks();
     saveStatus.textContent = 'Mic unavailable';
