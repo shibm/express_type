@@ -12,21 +12,18 @@ const btnManager = document.getElementById('btn-manager');
 const btnDelete = document.getElementById('btn-delete');
 const btnClose = document.getElementById('btn-close');
 const btnMic = document.getElementById('btn-mic');
-const btnAiVoice = document.getElementById('btn-ai-voice');
+const btnDocs = document.getElementById('btn-docs');
+const lookupPanel = document.getElementById('lookup-panel');
+const lookupInput = document.getElementById('lookup-input');
+const lookupResults = document.getElementById('lookup-results');
+const btnLookupMic = document.getElementById('btn-lookup-mic');
+const btnLookupClose = document.getElementById('btn-lookup-close');
 
 let currentNote = null;
 let saveTimer = null;
 let recognition = null;
 let isListening = false;
-let aiRecorder = null;
-let aiAudioChunks = [];
-let aiStream = null;
-let aiAudioCtx = null;
-let aiVadInterval = null;
-let isAiRecording = false;
-let isAiThinking = false;
-let activeAiRequestId = null;
-let activeAiTargetNode = null;
+let lookupTimer = null;
 
 function applyNoteState(note) {
   currentNote = note;
@@ -235,219 +232,133 @@ btnMic.addEventListener('click', async () => {
   startWebSpeechDictation();
 });
 
-// --- Gemini Voice AI (Record audio -> Stream written answer live) ---
-function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const commaIdx = result.indexOf(',');
-      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
+// --- Instant Local Lookup in knowledge.md (< 5 ms, 100% offline) ---
+function insertSnippetIntoNote(text) {
+  const block = document.createElement('div');
+  block.style.marginTop = (editor.innerText || '').trim() ? '8px' : '0';
+  block.style.whiteSpace = 'pre-wrap';
+  block.textContent = text;
+  editor.appendChild(block);
+
+  const wrap = editor.parentElement;
+  if (wrap) wrap.scrollTop = wrap.scrollHeight;
+  scheduleSave();
+}
+
+async function runLocalLookup(query) {
+  const trimmed = (query || '').trim();
+  lookupResults.innerHTML = '';
+
+  if (!trimmed) {
+    const hint = document.createElement('div');
+    hint.className = 'lookup-empty';
+    hint.textContent = 'Type or click 🎤 to search all of knowledge.md instantly.';
+    lookupResults.appendChild(hint);
+    return;
+  }
+
+  const hits = await window.stickyAPI.searchKnowledge(trimmed, 4);
+  if (!hits || hits.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'lookup-empty';
+    empty.textContent = 'No matching answers found in knowledge.md.';
+    lookupResults.appendChild(empty);
+    return;
+  }
+
+  hits.forEach((hit) => {
+    const card = document.createElement('div');
+    card.className = 'lookup-card';
+    card.title = 'Click to insert into sticky note';
+
+    const header = document.createElement('div');
+    header.className = 'lookup-card-header';
+
+    const title = document.createElement('span');
+    title.className = 'lookup-card-title';
+    title.textContent = hit.heading;
+
+    const hint = document.createElement('span');
+    hint.className = 'lookup-card-hint';
+    hint.textContent = 'Click to insert';
+
+    header.appendChild(title);
+    header.appendChild(hint);
+
+    const body = document.createElement('div');
+    body.className = 'lookup-card-body';
+    body.textContent = hit.text;
+
+    card.appendChild(header);
+    card.appendChild(body);
+
+    card.addEventListener('click', () => {
+      insertSnippetIntoNote(hit.text);
+      saveStatus.textContent = 'Inserted';
+      setTimeout(() => {
+        if (saveStatus.textContent === 'Inserted') saveStatus.textContent = 'Saved';
+      }, 1500);
+    });
+
+    lookupResults.appendChild(card);
   });
 }
 
-function stopAiMediaTracks() {
-  if (aiVadInterval) {
-    clearInterval(aiVadInterval);
-    aiVadInterval = null;
-  }
-  if (aiAudioCtx) {
-    aiAudioCtx.close().catch(() => {});
-    aiAudioCtx = null;
-  }
-  if (aiStream) {
-    aiStream.getTracks().forEach((t) => t.stop());
-    aiStream = null;
-  }
-}
+function toggleLookupPanel(forceOpen) {
+  const shouldOpen =
+    typeof forceOpen === 'boolean' ? forceOpen : lookupPanel.classList.contains('hidden');
+  lookupPanel.classList.toggle('hidden', !shouldOpen);
+  btnDocs.classList.toggle('active', shouldOpen);
 
-function finishAiRecording() {
-  if (!isAiRecording || !aiRecorder) return;
-  isAiRecording = false;
-  btnAiVoice.classList.remove('recording');
-  btnAiVoice.classList.add('thinking');
-  btnAiVoice.textContent = '✨ ...';
-  saveStatus.textContent = 'Thinking...';
-  if (aiRecorder.state !== 'inactive') {
-    aiRecorder.stop();
-  }
-}
-
-function startSilenceDetection(stream) {
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  if (!AudioCtx) return;
-
-  aiAudioCtx = new AudioCtx();
-  const source = aiAudioCtx.createMediaStreamSource(stream);
-  const analyser = aiAudioCtx.createAnalyser();
-  analyser.fftSize = 1024;
-  source.connect(analyser);
-
-  const data = new Uint8Array(analyser.fftSize);
-  const SPEECH_THRESHOLD = 0.025;
-  const SILENCE_DURATION_MS = 750;
-  const NO_SPEECH_TIMEOUT_MS = 10000;
-
-  let hasSpoken = false;
-  let lastSpeechAt = Date.now();
-  const startedAt = Date.now();
-
-  aiVadInterval = setInterval(() => {
-    if (!isAiRecording) return;
-
-    analyser.getByteTimeDomainData(data);
-    let sumSq = 0;
-    for (let i = 0; i < data.length; i++) {
-      const normalized = (data[i] - 128) / 128;
-      sumSq += normalized * normalized;
+  if (shouldOpen) {
+    // Pre-fill with selected text if user highlighted something in the note
+    const selected = window.getSelection()?.toString().trim();
+    if (selected && !lookupInput.value) {
+      lookupInput.value = selected;
     }
-    const rms = Math.sqrt(sumSq / data.length);
-    const now = Date.now();
-
-    if (rms >= SPEECH_THRESHOLD) {
-      if (!hasSpoken) {
-        hasSpoken = true;
-        saveStatus.textContent = 'Hearing you...';
-      }
-      lastSpeechAt = now;
-    } else if (hasSpoken && now - lastSpeechAt >= SILENCE_DURATION_MS) {
-      finishAiRecording();
-    } else if (!hasSpoken && now - startedAt >= NO_SPEECH_TIMEOUT_MS) {
-      // No speech detected at all — stop cleanly without sending
-      isAiRecording = false;
-      btnAiVoice.classList.remove('recording');
-      btnAiVoice.textContent = '✨ AI';
-      saveStatus.textContent = 'No speech';
-      if (aiRecorder && aiRecorder.state !== 'inactive') {
-        aiRecorder.onstop = () => stopAiMediaTracks();
-        aiRecorder.stop();
-      } else {
-        stopAiMediaTracks();
-      }
-    }
-  }, 100);
+    lookupInput.focus();
+    lookupInput.select();
+    runLocalLookup(lookupInput.value);
+  } else {
+    editor.focus();
+  }
 }
 
-window.stickyAPI.onGeminiChunk(({ requestId, text }) => {
-  if (!requestId || requestId !== activeAiRequestId || !activeAiTargetNode) return;
-  activeAiTargetNode.textContent += text;
-  const wrap = editor.parentElement;
-  if (wrap) {
-    wrap.scrollTop = wrap.scrollHeight;
+btnDocs.addEventListener('click', () => toggleLookupPanel());
+btnLookupClose.addEventListener('click', () => toggleLookupPanel(false));
+
+function scheduleLookup() {
+  clearTimeout(lookupTimer);
+  lookupTimer = setTimeout(() => {
+    runLocalLookup(lookupInput.value);
+  }, 80);
+}
+
+lookupInput.addEventListener('input', scheduleLookup);
+lookupInput.addEventListener('compositionend', scheduleLookup);
+
+lookupInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    toggleLookupPanel(false);
   }
-  scheduleSave();
 });
 
-btnAiVoice.addEventListener('mousedown', (e) => {
-  e.preventDefault();
-});
-
-btnAiVoice.addEventListener('click', async () => {
-  if (isAiThinking) return;
-
-  // Stop recording manually and send to Gemini immediately
-  if (isAiRecording && aiRecorder) {
-    finishAiRecording();
-    return;
-  }
-
-  // Start recording
-  const micPerm = await window.stickyAPI.ensureMicAccess();
-  if (!micPerm || !micPerm.ok) {
-    saveStatus.textContent = 'Allow Mic in Settings';
-    return;
-  }
-
-  try {
-    aiStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-      ? 'audio/webm;codecs=opus'
-      : 'audio/webm';
-
-    aiAudioChunks = [];
-    aiRecorder = new MediaRecorder(aiStream, {
-      mimeType,
-      audioBitsPerSecond: 16000,
-    });
-
-    aiRecorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) {
-        aiAudioChunks.push(e.data);
-      }
-    };
-
-    aiRecorder.onstop = async () => {
-      stopAiMediaTracks();
-      const blob = new Blob(aiAudioChunks, { type: mimeType });
-      aiAudioChunks = [];
-
-      if (blob.size < 500) {
-        isAiThinking = false;
-        btnAiVoice.classList.remove('thinking');
-        btnAiVoice.textContent = '✨ AI';
-        saveStatus.textContent = 'Too short';
-        return;
-      }
-
-      isAiThinking = true;
-      const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      activeAiRequestId = requestId;
-
-      // Append a live streaming container inside the sticky note
-      const noteContext = (editor.innerText || '').trim();
-      const answerBlock = document.createElement('div');
-      answerBlock.style.marginTop = noteContext ? '8px' : '0';
-      const label = document.createElement('b');
-      label.textContent = '✨ ';
-      const textSpan = document.createElement('span');
-      textSpan.style.whiteSpace = 'pre-wrap';
-      answerBlock.appendChild(label);
-      answerBlock.appendChild(textSpan);
-      editor.appendChild(answerBlock);
-      activeAiTargetNode = textSpan;
-
-      saveStatus.textContent = 'Streaming...';
-
-      try {
-        const base64Audio = await blobToBase64(blob);
-        const result = await window.stickyAPI.askGeminiVoice({
-          requestId,
-          base64Audio,
-          mimeType,
-          noteContext,
-        });
-
-        if (!result || !result.ok) {
-          textSpan.textContent = `[Error: ${result?.error || 'Gemini request failed'}]`;
-          saveStatus.textContent = 'AI Error';
-        } else {
-          saveStatus.textContent = 'Saved';
-        }
-      } catch (err) {
-        textSpan.textContent = `[Error: ${err instanceof Error ? err.message : 'Failed'}]`;
-        saveStatus.textContent = 'AI Error';
-      } finally {
-        isAiThinking = false;
-        activeAiRequestId = null;
-        activeAiTargetNode = null;
-        btnAiVoice.classList.remove('thinking');
-        btnAiVoice.textContent = '✨ AI';
-        scheduleSave();
-      }
-    };
-
-    aiRecorder.start();
-    isAiRecording = true;
-    btnAiVoice.classList.add('recording');
-    btnAiVoice.textContent = '⏹ Stop';
+btnLookupMic.addEventListener('mousedown', (e) => e.preventDefault());
+btnLookupMic.addEventListener('click', async () => {
+  // Clear previous query so each spoken question searches cleanly
+  lookupInput.value = '';
+  lookupInput.focus();
+  const res = await window.stickyAPI.startDictation();
+  if (res && res.ok && res.mode === 'macos') {
     saveStatus.textContent = 'Listening...';
-    startSilenceDetection(aiStream);
-  } catch (err) {
-    stopAiMediaTracks();
-    saveStatus.textContent = 'Mic unavailable';
+  }
+});
+
+// Cmd+K / Ctrl+K opens instant Docs lookup
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    toggleLookupPanel();
   }
 });
 

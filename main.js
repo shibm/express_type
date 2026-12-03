@@ -1,24 +1,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
-require('dotenv').config({ path: path.join(__dirname, '.env') });
 const { app, BrowserWindow, ipcMain, Menu, screen, session, shell, systemPreferences } = require('electron');
 const { NotesStore } = require('./storage');
 const { KnowledgeIndex } = require('./knowledge');
 
 const KNOWLEDGE_PATH = path.join(__dirname, 'knowledge.md');
 const knowledgeIndex = new KnowledgeIndex(KNOWLEDGE_PATH);
-
-let geminiClient = null;
-async function getGeminiClient() {
-  if (geminiClient) return geminiClient;
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is missing in .env');
-  }
-  const { GoogleGenAI } = await import('@google/genai');
-  geminiClient = new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
-  return geminiClient;
-}
 
 let store;
 const noteWindows = new Map();
@@ -347,98 +334,8 @@ function registerIpcHandlers() {
     return { ok: true, mode: 'webspeech' };
   });
 
-  ipcMain.handle('gemini:ensureMic', async () => {
-    if (process.platform === 'darwin') {
-      const granted = await systemPreferences.askForMediaAccess('microphone');
-      return { ok: granted };
-    }
-    return { ok: true };
-  });
-
-  ipcMain.handle('gemini:askVoice', async (event, payload) => {
-    const { requestId, base64Audio, mimeType, noteContext } = payload || {};
-    try {
-      const ai = await getGeminiClient();
-      const normalizedMime = (mimeType || 'audio/webm').split(';')[0].trim();
-
-      // Step 1: Fast speech-to-text so we can search all of knowledge.md locally in < 2ms
-      let transcript = '';
-      try {
-        const transcribeRes = await ai.interactions.create({
-          model: 'gemini-3.5-transcribe',
-          input: [
-            {
-              type: 'audio',
-              data: base64Audio,
-              mime_type: normalizedMime,
-            },
-          ],
-        });
-        transcript = (transcribeRes.output_text || '').trim();
-      } catch (transcribeErr) {
-        console.warn('gemini-3.5-transcribe fallback to direct audio:', transcribeErr.message);
-      }
-
-      // Step 2: Hybrid search (cached Gemini embeddings + BM25) across all lines of knowledge.md
-      const matchedSnippets = transcript
-        ? await knowledgeIndex.searchHybrid(ai, transcript, 4)
-        : [];
-
-      const systemParts = [
-        'You are an ultra-fast, concise assistant inside a desktop Sticky Note. Write a direct, crisp answer in plain text (short bullet points when helpful, no markdown code fences or filler).',
-      ];
-      if (matchedSnippets.length > 0) {
-        systemParts.push(
-          `Use these relevant excerpts from the user's reference notes as your primary source:\n\n${matchedSnippets.join('\n\n---\n\n')}`
-        );
-      }
-
-      const input = transcript
-        ? noteContext && noteContext.trim()
-          ? `Current sticky note:\n${noteContext.trim()}\n\nUser question: ${transcript}`
-          : transcript
-        : [
-            {
-              type: 'text',
-              text: noteContext && noteContext.trim()
-                ? `Current sticky note:\n${noteContext.trim()}\n\nAnswer the user's spoken request concisely:`
-                : 'Answer the user voice request concisely:',
-            },
-            { type: 'audio', data: base64Audio, mime_type: normalizedMime },
-          ];
-
-      // Step 3: Stream concise answer using only the tiny relevant snippets
-      const stream = await ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
-        system_instruction: systemParts.join('\n\n'),
-        generation_config: {
-          max_output_tokens: 300,
-        },
-        input,
-        stream: true,
-      });
-
-      for await (const chunk of stream) {
-        let text = '';
-        if (chunk.event_type === 'step.delta' && chunk.delta?.type === 'text') {
-          text = chunk.delta.text || '';
-        } else if (chunk.event_type === 'content.delta' && chunk.delta?.type === 'text') {
-          text = chunk.delta.text || '';
-        }
-
-        if (text && !event.sender.isDestroyed()) {
-          event.sender.send('gemini:chunk', { requestId, text });
-        }
-      }
-
-      return { ok: true };
-    } catch (err) {
-      console.error('Gemini voice error:', err);
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : 'Failed to get response from Gemini',
-      };
-    }
+  ipcMain.handle('knowledge:search', (_event, query, topK = 4) => {
+    return knowledgeIndex.search(query, topK);
   });
 }
 
@@ -452,14 +349,9 @@ app.whenReady().then(() => {
   });
 
   store = new NotesStore(app.getPath('userData'));
-  knowledgeIndex.setCachePath(path.join(app.getPath('userData'), 'knowledge-embeddings.json'));
   setupMenu();
   registerIpcHandlers();
-  // Pre-warm Gemini SDK & incrementally sync embeddings for any new/edited knowledge.md chunks
   knowledgeIndex.refreshIfNeeded();
-  getGeminiClient()
-    .then((ai) => knowledgeIndex.syncEmbeddings(ai))
-    .catch(() => {});
 
   const openNotes = store.getAll().filter((n) => n.isOpen);
   if (openNotes.length > 0) {

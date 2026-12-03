@@ -16,16 +16,10 @@ contextBridge.exposeInMainWorld('stickyAPI', {
   openManager: () => ipcRenderer.invoke('window:openManager'),
   getStoragePath: () => ipcRenderer.invoke('app:storagePath'),
   startDictation: () => ipcRenderer.invoke('dictation:start'),
-  ensureMicAccess: () => ipcRenderer.invoke('gemini:ensureMic'),
-  askGeminiVoice: (payload) => ipcRenderer.invoke('gemini:askVoice', payload),
+  searchKnowledge: (query, topK) => ipcRenderer.invoke('knowledge:search', query, topK),
   platform: process.platform,
 
   // Reactive sync events
-  onGeminiChunk: (callback) => {
-    const listener = (_event, data) => callback(data);
-    ipcRenderer.on('gemini:chunk', listener);
-    return () => ipcRenderer.removeListener('gemini:chunk', listener);
-  },
   onNotesChanged: (callback) => {
     const listener = (_event, notes) => callback(notes);
     ipcRenderer.on('notes:changed', listener);

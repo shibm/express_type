@@ -1,15 +1,11 @@
 {
   "name": "sticky-notes-desktop",
   "version": "1.0.0",
-  "description": "Lightweight offline-first desktop Sticky Notes app built with Electron, plain HTML/CSS/JS, local JSON storage, and Gemini Voice AI.",
+  "description": "Lightweight 100% offline desktop Sticky Notes app built with Electron, plain HTML/CSS/JS, local JSON storage, and instant local knowledge.md lookup.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "check": "node --check main.js && node --check preload.js && node --check storage.js && node --check knowledge.js && node --check renderer/note.js && node --check renderer/manager.js"
-  },
-  "dependencies": {
-    "@google/genai": "^3.5.0",
-    "dotenv": "^16.4.7"
   },
   "devDependencies": {
     "electron": "^35.0.0"

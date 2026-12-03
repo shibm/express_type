@@ -36,6 +36,20 @@
       </div>
     </header>
 
+    <section id="lookup-panel" class="lookup-panel hidden" aria-label="Search Reference Docs">
+      <div class="lookup-bar">
+        <input
+          id="lookup-input"
+          type="search"
+          placeholder="Speak or type to search knowledge.md..."
+          autocomplete="off"
+        />
+        <button id="btn-lookup-mic" class="lookup-icon-btn" title="Dictate search query (macOS Dictation)" aria-label="Dictate Search">🎤</button>
+        <button id="btn-lookup-close" class="lookup-icon-btn" title="Close Search (Esc)" aria-label="Close Search">×</button>
+      </div>
+      <div id="lookup-results" class="lookup-results"></div>
+    </section>
+
     <main class="editor-wrap">
       <div
         id="editor"
@@ -54,7 +68,7 @@
         <button class="fmt-btn" data-cmd="insertUnorderedList" title="Bullet List">•</button>
         <span class="toolbar-divider" aria-hidden="true"></span>
         <button id="btn-mic" class="mic-btn" title="Voice Dictation (Speak to type)" aria-label="Voice Dictation">🎤</button>
-        <button id="btn-ai-voice" class="ai-btn" title="Ask Gemini by Voice (Click to speak, click again to get live answer)" aria-label="Ask Gemini by Voice">✨ AI</button>
+        <button id="btn-docs" class="docs-btn" title="Instant Local Lookup in knowledge.md (Cmd+K)" aria-label="Search Reference Docs">🔍 Docs</button>
       </div>
       <span id="save-status" class="save-status">Saved</span>
     </footer>
