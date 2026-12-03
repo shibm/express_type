@@ -3,9 +3,11 @@ const path = require('node:path');
 const { app, BrowserWindow, ipcMain, Menu, screen, session, shell, systemPreferences } = require('electron');
 const { NotesStore } = require('./storage');
 const { KnowledgeIndex } = require('./knowledge');
+const { LocalTranscriber } = require('./transcriber');
 
 const KNOWLEDGE_PATH = path.join(__dirname, 'knowledge.md');
 const knowledgeIndex = new KnowledgeIndex(KNOWLEDGE_PATH);
+const transcriber = new LocalTranscriber(path.join(__dirname, 'models'));
 
 let store;
 const noteWindows = new Map();
@@ -336,6 +338,33 @@ function registerIpcHandlers() {
 
   ipcMain.handle('knowledge:search', (_event, query, topK = 4) => {
     return knowledgeIndex.search(query, topK);
+  });
+
+  ipcMain.handle('live:status', () => transcriber.getStatus());
+
+  ipcMain.handle('live:ensureMic', async () => {
+    if (process.platform === 'darwin') {
+      const granted = await systemPreferences.askForMediaAccess('microphone');
+      return { ok: granted };
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('live:transcribeAndSearch', async (_event, wavBytes) => {
+    try {
+      const wavBuffer = Buffer.from(wavBytes);
+      const transcript = await transcriber.transcribeWavBuffer(wavBuffer);
+      if (!transcript || transcript.length < 2) {
+        return { ok: true, transcript: '', hits: [] };
+      }
+      const hits = knowledgeIndex.search(transcript, 3);
+      return { ok: true, transcript, hits };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Local transcription failed',
+      };
+    }
   });
 }
 

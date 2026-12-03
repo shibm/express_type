@@ -17,6 +17,9 @@ contextBridge.exposeInMainWorld('stickyAPI', {
   getStoragePath: () => ipcRenderer.invoke('app:storagePath'),
   startDictation: () => ipcRenderer.invoke('dictation:start'),
   searchKnowledge: (query, topK) => ipcRenderer.invoke('knowledge:search', query, topK),
+  getLiveStatus: () => ipcRenderer.invoke('live:status'),
+  ensureMicAccess: () => ipcRenderer.invoke('live:ensureMic'),
+  transcribeAndSearch: (wavBytes) => ipcRenderer.invoke('live:transcribeAndSearch', wavBytes),
   platform: process.platform,
 
   // Reactive sync events

@@ -293,6 +293,39 @@ body {
   opacity: 1;
 }
 
+.live-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  opacity: 0.82;
+  transition: background 0.12s ease, opacity 0.12s ease;
+}
+
+.live-btn:hover {
+  background: var(--hover);
+  opacity: 1;
+}
+
+.live-btn.active {
+  background: rgba(220, 38, 38, 0.18);
+  color: #dc2626;
+  opacity: 1;
+  animation: mic-pulse 1.3s ease-in-out infinite;
+}
+
+body[data-theme="dark"] .live-btn.active {
+  color: #fca5a5;
+}
+
 .lookup-panel {
   display: flex;
   flex-direction: column;

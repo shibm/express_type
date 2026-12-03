@@ -13,6 +13,7 @@ const btnDelete = document.getElementById('btn-delete');
 const btnClose = document.getElementById('btn-close');
 const btnMic = document.getElementById('btn-mic');
 const btnDocs = document.getElementById('btn-docs');
+const btnLive = document.getElementById('btn-live');
 const lookupPanel = document.getElementById('lookup-panel');
 const lookupInput = document.getElementById('lookup-input');
 const lookupResults = document.getElementById('lookup-results');
@@ -245,23 +246,12 @@ function insertSnippetIntoNote(text) {
   scheduleSave();
 }
 
-async function runLocalLookup(query) {
-  const trimmed = (query || '').trim();
+function renderLookupHits(hits, emptyMessage = 'No matching answers found in knowledge.md.') {
   lookupResults.innerHTML = '';
-
-  if (!trimmed) {
-    const hint = document.createElement('div');
-    hint.className = 'lookup-empty';
-    hint.textContent = 'Type or click 🎤 to search all of knowledge.md instantly.';
-    lookupResults.appendChild(hint);
-    return;
-  }
-
-  const hits = await window.stickyAPI.searchKnowledge(trimmed, 4);
   if (!hits || hits.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'lookup-empty';
-    empty.textContent = 'No matching answers found in knowledge.md.';
+    empty.textContent = emptyMessage;
     lookupResults.appendChild(empty);
     return;
   }
@@ -302,6 +292,22 @@ async function runLocalLookup(query) {
 
     lookupResults.appendChild(card);
   });
+}
+
+async function runLocalLookup(query) {
+  const trimmed = (query || '').trim();
+  lookupResults.innerHTML = '';
+
+  if (!trimmed) {
+    const hint = document.createElement('div');
+    hint.className = 'lookup-empty';
+    hint.textContent = 'Type or click 🎤 to search all of knowledge.md instantly.';
+    lookupResults.appendChild(hint);
+    return;
+  }
+
+  const hits = await window.stickyAPI.searchKnowledge(trimmed, 4);
+  renderLookupHits(hits);
 }
 
 function toggleLookupPanel(forceOpen) {
@@ -360,6 +366,229 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     toggleLookupPanel();
   }
+});
+
+// --- Continuous Background Live Listen (Built-in Mic -> Local Whisper -> knowledge.md) ---
+let liveActive = false;
+let liveStream = null;
+let liveAudioCtx = null;
+let liveProcessor = null;
+let liveProcessing = false;
+
+function downsampleTo16k(float32Array, inputSampleRate) {
+  const targetRate = 16000;
+  if (inputSampleRate === targetRate) return float32Array;
+  const ratio = inputSampleRate / targetRate;
+  const newLength = Math.round(float32Array.length / ratio);
+  const result = new Float32Array(newLength);
+  for (let i = 0; i < newLength; i++) {
+    result[i] = float32Array[Math.min(Math.round(i * ratio), float32Array.length - 1)];
+  }
+  return result;
+}
+
+function encodeWav16kMono(samples) {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, 16000, true); // 16kHz
+  view.setUint32(28, 32000, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // 16-bit
+  writeStr(36, 'data');
+  view.setUint32(40, samples.length * 2, true);
+
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    offset += 2;
+  }
+  return new Uint8Array(buffer);
+}
+
+function concatFloat32(chunks) {
+  const total = chunks.reduce((sum, c) => sum + c.length, 0);
+  const out = new Float32Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
+}
+
+function stopLiveListen() {
+  liveActive = false;
+  btnLive.classList.remove('active');
+  btnLive.textContent = '🎙 Live';
+  saveStatus.textContent = 'Saved';
+
+  if (liveProcessor) {
+    liveProcessor.disconnect();
+    liveProcessor = null;
+  }
+  if (liveAudioCtx) {
+    liveAudioCtx.close().catch(() => {});
+    liveAudioCtx = null;
+  }
+  if (liveStream) {
+    liveStream.getTracks().forEach((t) => t.stop());
+    liveStream = null;
+  }
+}
+
+async function processUtterance(chunks, sampleRate) {
+  if (liveProcessing || chunks.length === 0) return;
+  liveProcessing = true;
+  saveStatus.textContent = 'Matching...';
+
+  try {
+    const merged = concatFloat32(chunks);
+    const pcm16k = downsampleTo16k(merged, sampleRate);
+    // Ignore clips shorter than 0.45s
+    if (pcm16k.length < 7200) return;
+
+    const wavBytes = encodeWav16kMono(pcm16k);
+    const res = await window.stickyAPI.transcribeAndSearch(wavBytes);
+
+    if (!res || !res.ok) {
+      lookupPanel.classList.remove('hidden');
+      btnDocs.classList.add('active');
+      renderLookupHits([], res?.error || 'Local Whisper error');
+      return;
+    }
+
+    if (res.transcript) {
+      lookupPanel.classList.remove('hidden');
+      btnDocs.classList.add('active');
+      lookupInput.value = res.transcript;
+      renderLookupHits(
+        res.hits,
+        `Heard: "${res.transcript}" — no matching section in knowledge.md`
+      );
+    }
+  } finally {
+    liveProcessing = false;
+    if (liveActive) {
+      saveStatus.textContent = 'Live listening...';
+    }
+  }
+}
+
+async function startLiveListen() {
+  const status = await window.stickyAPI.getLiveStatus();
+  if (!status || !status.ready) {
+    lookupPanel.classList.remove('hidden');
+    btnDocs.classList.add('active');
+    const msg = !status?.hasBin
+      ? 'Install local Whisper once: brew install whisper-cpp'
+      : 'Download ggml-tiny.en.bin into models/ (see terminal instructions)';
+    renderLookupHits([], msg);
+    saveStatus.textContent = 'Setup needed';
+    return;
+  }
+
+  const mic = await window.stickyAPI.ensureMicAccess();
+  if (!mic || !mic.ok) {
+    saveStatus.textContent = 'Allow Mic in Settings';
+    return;
+  }
+
+  try {
+    // echoCancellation: false ensures the built-in mic picks up built-in speaker audio clearly
+    liveStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+    });
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    liveAudioCtx = new AudioCtx({ sampleRate: 16000 });
+    const source = liveAudioCtx.createMediaStreamSource(liveStream);
+    liveProcessor = liveAudioCtx.createScriptProcessor(4096, 1, 1);
+
+    const SPEECH_RMS = 0.015;
+    const SILENCE_MS = 900;
+    const MAX_UTTERANCE_MS = 12000;
+    const PRE_ROLL_CHUNKS = 3;
+
+    let preRoll = [];
+    let speechChunks = [];
+    let inSpeech = false;
+    let speechStartAt = 0;
+    let lastVoiceAt = 0;
+
+    liveProcessor.onaudioprocess = (event) => {
+      if (!liveActive) return;
+      const input = event.inputBuffer.getChannelData(0);
+      const copy = new Float32Array(input.length);
+      copy.set(input);
+
+      let sumSq = 0;
+      for (let i = 0; i < copy.length; i++) sumSq += copy[i] * copy[i];
+      const rms = Math.sqrt(sumSq / copy.length);
+      const now = Date.now();
+
+      if (rms >= SPEECH_RMS) {
+        if (!inSpeech) {
+          inSpeech = true;
+          speechStartAt = now;
+          speechChunks = [...preRoll];
+          saveStatus.textContent = 'Hearing speech...';
+        }
+        lastVoiceAt = now;
+        speechChunks.push(copy);
+      } else if (inSpeech) {
+        speechChunks.push(copy);
+        if (now - lastVoiceAt >= SILENCE_MS || now - speechStartAt >= MAX_UTTERANCE_MS) {
+          const toProcess = speechChunks;
+          inSpeech = false;
+          speechChunks = [];
+          preRoll = [];
+          void processUtterance(toProcess, liveAudioCtx.sampleRate);
+        }
+      } else {
+        preRoll.push(copy);
+        if (preRoll.length > PRE_ROLL_CHUNKS) preRoll.shift();
+      }
+    };
+
+    source.connect(liveProcessor);
+    liveProcessor.connect(liveAudioCtx.destination);
+
+    liveActive = true;
+    btnLive.classList.add('active');
+    btnLive.textContent = '⏹ Live';
+    saveStatus.textContent = 'Live listening...';
+  } catch (err) {
+    stopLiveListen();
+    saveStatus.textContent = 'Mic unavailable';
+  }
+}
+
+btnLive.addEventListener('click', () => {
+  if (liveActive) {
+    stopLiveListen();
+  } else {
+    void startLiveListen();
+  }
+});
+
+window.addEventListener('beforeunload', () => {
+  if (liveActive) stopLiveListen();
 });
 
 // Keep synced if updated externally
