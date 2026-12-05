@@ -11,9 +11,9 @@
   <div class="note-shell">
     <header class="titlebar">
       <div class="titlebar-left">
-        <button id="btn-new" class="icon-btn" title="New Note (Cmd+N)" aria-label="New Note">+</button>
+        <button id="btn-new" class="icon-btn" data-tip="New Note" data-key="⌘N" aria-label="New Note">+</button>
         <div class="color-picker-wrap">
-          <button id="btn-color" class="icon-btn" title="Change Color" aria-label="Change Color">
+          <button id="btn-color" class="icon-btn" data-tip="Change Color" aria-label="Change Color">
             <span class="color-indicator"></span>
           </button>
           <div id="color-popover" class="color-popover hidden" role="menu">
@@ -25,14 +25,18 @@
             <button class="swatch" data-color="dark" title="Charcoal Dark" aria-label="Dark"></button>
           </div>
         </div>
+        <button id="btn-outline" class="icon-btn" data-tip="Document Outline" data-key="⌘O" aria-label="Toggle Document Outline">📑</button>
       </div>
 
       <div class="titlebar-right">
-        <button id="btn-privacy" class="icon-btn active" title="Hidden from screen share (click to allow capture)" aria-label="Toggle Screen Share Privacy">🛡</button>
-        <button id="btn-pin" class="icon-btn" title="Pin Always on Top" aria-label="Pin Always on Top">📌</button>
-        <button id="btn-manager" class="icon-btn" title="All Notes (Cmd+L)" aria-label="All Notes">☰</button>
-        <button id="btn-delete" class="icon-btn danger" title="Delete Note" aria-label="Delete Note">🗑</button>
-        <button id="btn-close" class="icon-btn" title="Hide Note (Keep in All Notes)" aria-label="Close Window">×</button>
+        <button id="btn-privacy" class="icon-btn active" data-tip="Hidden from Screen Share" data-key="⌘⇧P" aria-label="Toggle Screen Share Privacy">🛡</button>
+        <button id="btn-pin" class="icon-btn" data-tip="Pin Always on Top" data-key="⌘⇧T" aria-label="Pin Always on Top">📌</button>
+        <button id="btn-manager" class="icon-btn" data-tip="All Notes" data-key="⌘L" aria-label="All Notes">☰</button>
+        <button id="btn-delete" class="icon-btn danger" data-tip="Delete Note" data-key="⌘⇧⌫" aria-label="Delete Note">🗑</button>
+        <span class="titlebar-divider" aria-hidden="true"></span>
+        <button id="btn-minimize" class="icon-btn" data-tip="Minimize" data-key="⌘M" aria-label="Minimize Window">−</button>
+        <button id="btn-maximize" class="icon-btn" data-tip="Maximize" data-key="⌘⇧M" aria-label="Maximize Window">□</button>
+        <button id="btn-close" class="icon-btn" data-tip="Hide Note" data-key="⌘W" aria-label="Close Window">×</button>
       </div>
     </header>
 
@@ -50,30 +54,52 @@
       <div id="lookup-results" class="lookup-results"></div>
     </section>
 
-    <main class="editor-wrap">
-      <div
-        id="editor"
-        class="editor"
-        contenteditable="true"
-        spellcheck="true"
-        data-placeholder="Take a note..."
-      ></div>
-    </main>
+    <div class="content-area">
+      <aside id="outline-sidebar" class="outline-sidebar hidden" aria-label="Document Outline">
+        <div class="outline-header">
+          <span class="outline-title">Outline</span>
+          <button id="btn-outline-close" class="lookup-icon-btn" title="Close Outline (Cmd+O)" aria-label="Close Outline">×</button>
+        </div>
+        <div class="outline-filter-wrap">
+          <input
+            id="outline-filter"
+            type="search"
+            placeholder="Filter headings..."
+            autocomplete="off"
+          />
+        </div>
+        <nav id="outline-list" class="outline-list"></nav>
+      </aside>
+      <div id="outline-resizer" class="outline-resizer hidden" title="Drag to resize outline"></div>
+
+      <main class="editor-wrap">
+        <div
+          id="editor"
+          class="editor"
+          contenteditable="true"
+          spellcheck="true"
+          data-placeholder="Take a note..."
+        ></div>
+      </main>
+    </div>
 
     <footer class="toolbar">
       <div class="format-buttons">
-        <button class="fmt-btn" data-cmd="bold" title="Bold (Cmd+B)"><b>B</b></button>
-        <button class="fmt-btn" data-cmd="italic" title="Italic (Cmd+I)"><i>I</i></button>
-        <button class="fmt-btn" data-cmd="underline" title="Underline (Cmd+U)"><u>U</u></button>
-        <button class="fmt-btn" data-cmd="insertUnorderedList" title="Bullet List">•</button>
+        <button id="btn-heading" class="fmt-btn" data-tip="Toggle Heading" data-key="⌘⇧H"><b>H</b></button>
+        <button class="fmt-btn" data-cmd="bold" data-tip="Bold" data-key="⌘B"><b>B</b></button>
+        <button class="fmt-btn" data-cmd="italic" data-tip="Italic" data-key="⌘I"><i>I</i></button>
+        <button class="fmt-btn" data-cmd="underline" data-tip="Underline" data-key="⌘U"><u>U</u></button>
+        <button class="fmt-btn" data-cmd="insertUnorderedList" data-tip="Bullet List" data-key="⌘⇧8">•</button>
         <span class="toolbar-divider" aria-hidden="true"></span>
-        <button id="btn-mic" class="mic-btn" title="Voice Dictation (Speak to type)" aria-label="Voice Dictation">🎤</button>
-        <button id="btn-docs" class="docs-btn" title="Instant Local Lookup in knowledge.md (Cmd+K)" aria-label="Search Reference Docs">🔍 Docs</button>
-        <button id="btn-live" class="live-btn" title="Continuous Background Listen (Auto-matches speaker audio to knowledge.md)" aria-label="Live Background Listen">🎙 Live</button>
+        <button id="btn-mic" class="mic-btn" data-tip="Voice Dictation" data-key="⌘⇧D" aria-label="Voice Dictation">🎤</button>
+        <button id="btn-docs" class="docs-btn" data-tip="Search knowledge.md" data-key="⌘K" aria-label="Search Reference Docs">🔍 Docs</button>
+        <button id="btn-live" class="live-btn" data-tip="Live Background Listen" data-key="⌘⇧L" aria-label="Live Background Listen">🎙 Live</button>
       </div>
       <span id="save-status" class="save-status">Saved</span>
     </footer>
   </div>
+
+  <div id="app-tooltip" class="app-tooltip hidden" role="tooltip"></div>
 
   <script src="note.js"></script>
 </body>

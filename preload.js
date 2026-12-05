@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('stickyAPI', {
   // Window controls
   openNoteWindow: (id) => ipcRenderer.invoke('window:openNote', id),
   closeNoteWindow: (id) => ipcRenderer.invoke('window:closeNote', id),
+  minimizeNoteWindow: (id) => ipcRenderer.invoke('window:minimizeNote', id),
+  toggleMaximizeNoteWindow: (id) => ipcRenderer.invoke('window:toggleMaximizeNote', id),
   togglePin: (id) => ipcRenderer.invoke('window:togglePin', id),
   togglePrivacy: (id) => ipcRenderer.invoke('window:togglePrivacy', id),
   openManager: () => ipcRenderer.invoke('window:openManager'),

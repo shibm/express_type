@@ -10,10 +10,20 @@ const btnPrivacy = document.getElementById('btn-privacy');
 const btnPin = document.getElementById('btn-pin');
 const btnManager = document.getElementById('btn-manager');
 const btnDelete = document.getElementById('btn-delete');
+const btnMinimize = document.getElementById('btn-minimize');
+const btnMaximize = document.getElementById('btn-maximize');
 const btnClose = document.getElementById('btn-close');
 const btnMic = document.getElementById('btn-mic');
 const btnDocs = document.getElementById('btn-docs');
 const btnLive = document.getElementById('btn-live');
+const btnOutline = document.getElementById('btn-outline');
+const btnOutlineClose = document.getElementById('btn-outline-close');
+const btnHeading = document.getElementById('btn-heading');
+const outlineSidebar = document.getElementById('outline-sidebar');
+const outlineResizer = document.getElementById('outline-resizer');
+const outlineFilter = document.getElementById('outline-filter');
+const outlineList = document.getElementById('outline-list');
+const editorWrap = document.querySelector('.editor-wrap');
 const lookupPanel = document.getElementById('lookup-panel');
 const lookupInput = document.getElementById('lookup-input');
 const lookupResults = document.getElementById('lookup-results');
@@ -31,13 +41,13 @@ function applyNoteState(note) {
   document.body.dataset.theme = note.color || 'yellow';
   const isPinned = note.pinned !== false;
   btnPin.classList.toggle('active', isPinned);
-  btnPin.title = isPinned ? 'Unpin from Top' : 'Pin Always on Top';
+  btnPin.dataset.tip = isPinned ? 'Unpin from Top' : 'Pin Always on Top';
 
   const isPrivate = note.privateMode !== false;
   btnPrivacy.classList.toggle('active', isPrivate);
-  btnPrivacy.title = isPrivate
-    ? 'Hidden from screen share (click to allow capture)'
-    : 'Visible in screen share (click to hide)';
+  btnPrivacy.dataset.tip = isPrivate
+    ? 'Hidden from Screen Share'
+    : 'Visible in Screen Share';
 }
 
 async function init() {
@@ -47,11 +57,13 @@ async function init() {
 
   applyNoteState(note);
   editor.innerHTML = note.content || '';
+  refreshOutline();
   editor.focus();
 }
 
 function scheduleSave() {
   saveStatus.textContent = 'Saving...';
+  scheduleOutlineRefresh();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     const content = editor.innerHTML;
@@ -64,13 +76,262 @@ function scheduleSave() {
 editor.addEventListener('input', scheduleSave);
 
 // Formatting buttons
-document.querySelectorAll('.fmt-btn').forEach((btn) => {
+document.querySelectorAll('.fmt-btn[data-cmd]').forEach((btn) => {
   btn.addEventListener('mousedown', (e) => {
     e.preventDefault(); // preserve text selection
     const cmd = btn.dataset.cmd;
     document.execCommand(cmd, false);
     scheduleSave();
   });
+});
+
+// Toggle Heading (H2 <-> Normal text)
+btnHeading.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  const sel = window.getSelection();
+  let node = sel?.anchorNode;
+  let insideHeading = false;
+  while (node && node !== editor) {
+    if (node.nodeType === 1 && /^H[1-4]$/.test(node.tagName)) {
+      insideHeading = true;
+      break;
+    }
+    node = node.parentNode;
+  }
+  document.execCommand('formatBlock', false, insideHeading ? 'div' : 'h2');
+  scheduleSave();
+});
+
+// --- Google Docs-style Document Outline Sidebar ---
+let outlineItems = [];
+let outlineRefreshTimer = null;
+
+function getBlockVisualHeadingInfo(el) {
+  const text = (el.innerText || '').trim();
+  if (!text) return { isBold: false, maxFontSize: 0 };
+
+  let maxFontSize = Number.parseFloat(window.getComputedStyle(el).fontSize) || 0;
+  let boldChars = 0;
+
+  // Inspect leaf text/inline elements (Google Docs puts font-weight:700 & font-size on inner <span>)
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let textNode;
+  while ((textNode = walker.nextNode())) {
+    const len = textNode.nodeValue ? textNode.nodeValue.trim().length : 0;
+    if (len === 0) continue;
+    const parentEl = textNode.parentElement;
+    if (!parentEl) continue;
+    const style = window.getComputedStyle(parentEl);
+    const weight = Number.parseInt(style.fontWeight, 10);
+    const size = Number.parseFloat(style.fontSize) || 0;
+    if (size > maxFontSize) maxFontSize = size;
+    if (weight >= 600 || style.fontWeight === 'bold') {
+      boldChars += len;
+    }
+  }
+
+  const totalChars = text.replace(/\s+/g, '').length || 1;
+  return {
+    isBold: boldChars / totalChars >= 0.8,
+    maxFontSize,
+  };
+}
+
+function extractHeadingsFromEditor() {
+  const found = [];
+  const candidates = editor.querySelectorAll('h1, h2, h3, h4, p, div');
+
+  for (const el of candidates) {
+    const tag = el.tagName;
+    const text = (el.innerText || '').trim().replace(/\s+/g, ' ');
+    if (!text) continue;
+
+    // 1. Semantic headings (works even inside Google Docs <b id="docs-internal-guid-..."> wrappers)
+    if (/^H[1-4]$/.test(tag)) {
+      found.push({
+        el,
+        text,
+        level: tag === 'H1' || tag === 'H2' ? 1 : 2,
+      });
+      continue;
+    }
+
+    // 2. For P / DIV, skip wrapper containers and list/table items
+    if (el.closest('li, table, pre, code')) continue;
+    if (el.querySelector('h1, h2, h3, h4, p, div, ul, ol, table')) continue;
+
+    // Markdown heading typed directly: "# Title" / "## Sub"
+    const mdMatch = text.match(/^(#{1,4})\s+(.+)/);
+    if (mdMatch) {
+      found.push({
+        el,
+        text: mdMatch[2].trim(),
+        level: mdMatch[1].length <= 2 ? 1 : 2,
+      });
+      continue;
+    }
+
+    // Numbered or lettered section heading: "0. Self-Introduction", "1. Node.js...", "C. Full-Stack..."
+    if (
+      (/^\d+\.\s+\S/.test(text) || /^[A-Z]\.\s+\S/.test(text)) &&
+      text.length <= 120
+    ) {
+      found.push({
+        el,
+        text,
+        level: 1,
+      });
+      continue;
+    }
+
+    // Standalone bold or large-font heading (e.g., Google Docs styled headings)
+    if (
+      text.length >= 3 &&
+      text.length <= 100 &&
+      !text.startsWith('•') &&
+      !text.startsWith('-') &&
+      !/^(Q|A):/i.test(text)
+    ) {
+      const { isBold, maxFontSize } = getBlockVisualHeadingInfo(el);
+      if (maxFontSize >= 17) {
+        found.push({ el, text, level: 1 });
+      } else if ((isBold && !text.endsWith('.')) || maxFontSize >= 15.5) {
+        found.push({ el, text, level: 2 });
+      }
+    }
+  }
+
+  return found;
+}
+
+function updateActiveOutlineOnScroll() {
+  if (outlineSidebar.classList.contains('hidden') || outlineItems.length === 0) return;
+  const wrapRect = editorWrap.getBoundingClientRect();
+  let activeIdx = 0;
+
+  for (let i = 0; i < outlineItems.length; i++) {
+    const rect = outlineItems[i].el.getBoundingClientRect();
+    if (rect.top - wrapRect.top <= 48) {
+      activeIdx = i;
+    } else {
+      break;
+    }
+  }
+
+  outlineList.querySelectorAll('.outline-item').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.idx) === activeIdx);
+  });
+}
+
+function renderOutlineList() {
+  const filter = (outlineFilter.value || '').trim().toLowerCase();
+  outlineList.innerHTML = '';
+
+  const visible = outlineItems
+    .map((item, idx) => ({ ...item, idx }))
+    .filter((item) => !filter || item.text.toLowerCase().includes(filter));
+
+  if (visible.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'outline-empty';
+    empty.textContent =
+      outlineItems.length === 0
+        ? 'No headings yet. Use H in toolbar, paste from Google Docs, or start lines with "1. Title".'
+        : 'No headings match filter.';
+    outlineList.appendChild(empty);
+    return;
+  }
+
+  visible.forEach((item) => {
+    const btn = document.createElement('button');
+    btn.className = `outline-item level-${item.level}`;
+    btn.dataset.idx = String(item.idx);
+    btn.textContent = item.text;
+    btn.title = item.text;
+
+    btn.addEventListener('click', () => {
+      item.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      item.el.classList.remove('outline-flash');
+      void item.el.offsetWidth;
+      item.el.classList.add('outline-flash');
+
+      outlineList.querySelectorAll('.outline-item').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+    });
+
+    outlineList.appendChild(btn);
+  });
+
+  updateActiveOutlineOnScroll();
+}
+
+function refreshOutline() {
+  outlineItems = extractHeadingsFromEditor();
+  if (!outlineSidebar.classList.contains('hidden')) {
+    renderOutlineList();
+  }
+}
+
+function scheduleOutlineRefresh() {
+  clearTimeout(outlineRefreshTimer);
+  outlineRefreshTimer = setTimeout(refreshOutline, 180);
+}
+
+function toggleOutlineSidebar(forceOpen) {
+  const shouldOpen =
+    typeof forceOpen === 'boolean' ? forceOpen : outlineSidebar.classList.contains('hidden');
+  outlineSidebar.classList.toggle('hidden', !shouldOpen);
+  outlineResizer.classList.toggle('hidden', !shouldOpen);
+  btnOutline.classList.toggle('active', shouldOpen);
+  if (shouldOpen) {
+    const savedWidth = Number.parseInt(localStorage.getItem('outlineSidebarWidth') || '', 10);
+    if (savedWidth >= 130) {
+      outlineSidebar.style.width = `${Math.min(savedWidth, Math.floor(window.innerWidth * 0.65))}px`;
+    }
+    outlineItems = extractHeadingsFromEditor();
+    renderOutlineList();
+  }
+}
+
+// Drag handle to resize outline sidebar smoothly at user's will
+let isResizingOutline = false;
+
+outlineResizer.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  isResizingOutline = true;
+  outlineResizer.classList.add('dragging');
+  document.body.style.cursor = 'col-resize';
+});
+
+document.addEventListener('mousemove', (e) => {
+  if (!isResizingOutline) return;
+  const minW = 130;
+  const maxW = Math.max(220, Math.floor(window.innerWidth * 0.65));
+  const nextW = Math.max(minW, Math.min(maxW, e.clientX));
+  outlineSidebar.style.width = `${nextW}px`;
+});
+
+document.addEventListener('mouseup', () => {
+  if (!isResizingOutline) return;
+  isResizingOutline = false;
+  outlineResizer.classList.remove('dragging');
+  document.body.style.cursor = '';
+  const width = Math.round(outlineSidebar.getBoundingClientRect().width);
+  if (width >= 130) {
+    localStorage.setItem('outlineSidebarWidth', String(width));
+  }
+});
+
+btnOutline.addEventListener('click', () => toggleOutlineSidebar());
+btnOutlineClose.addEventListener('click', () => toggleOutlineSidebar(false));
+outlineFilter.addEventListener('input', renderOutlineList);
+editorWrap.addEventListener('scroll', updateActiveOutlineOnScroll);
+
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') {
+    e.preventDefault();
+    toggleOutlineSidebar();
+  }
 });
 
 // New note
@@ -123,7 +384,18 @@ btnDelete.addEventListener('click', async () => {
   }
 });
 
-// Hide/Close window (keeps note in JSON)
+// Minimize, Maximize/Restore, and Hide/Close window
+btnMinimize.addEventListener('click', () => {
+  window.stickyAPI.minimizeNoteWindow(noteId);
+});
+
+btnMaximize.addEventListener('click', async () => {
+  const res = await window.stickyAPI.toggleMaximizeNoteWindow(noteId);
+  const isMax = Boolean(res?.maximized);
+  btnMaximize.textContent = isMax ? '❐' : '□';
+  btnMaximize.dataset.tip = isMax ? 'Restore Size' : 'Maximize';
+});
+
 btnClose.addEventListener('click', () => {
   window.stickyAPI.closeNoteWindow(noteId);
 });
@@ -233,7 +505,148 @@ btnMic.addEventListener('click', async () => {
   startWebSpeechDictation();
 });
 
-// --- Instant Local Lookup in knowledge.md (< 5 ms, 100% offline) ---
+// --- Instant Local Lookup in BOTH Opened Note + knowledge.md (< 5 ms, 100% offline) ---
+const NOTE_STOP_WORDS = new Set([
+  'a', 'an', 'the', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
+  'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could',
+  'should', 'may', 'might', 'can', 'to', 'of', 'in', 'for', 'on', 'with',
+  'at', 'by', 'from', 'as', 'into', 'about', 'like', 'through', 'after',
+  'over', 'between', 'out', 'and', 'or', 'but', 'if', 'then', 'than',
+  'so', 'what', 'which', 'who', 'this', 'that', 'these', 'those',
+  'i', 'me', 'my', 'we', 'our', 'you', 'your', 'it', 'its', 'they', 'them',
+  'how', 'why', 'when', 'where', 'tell', 'explain', 'give', 'please', 'meant', 'say',
+]);
+
+function stemToken(word) {
+  let w = word;
+  if (w.length <= 3) return w;
+  if (w.endsWith('ies') && w.length > 4) return `${w.slice(0, -3)}y`;
+  if (w.endsWith('ing') && w.length > 5) {
+    w = w.slice(0, -3);
+    return w.length > 3 && w[w.length - 1] === w[w.length - 2] ? w.slice(0, -1) : w;
+  }
+  if (w.endsWith('ed') && w.length > 4) {
+    w = w.slice(0, -2);
+    return w.length > 3 && w[w.length - 1] === w[w.length - 2] ? w.slice(0, -1) : w;
+  }
+  if (w.endsWith('es') && w.length > 4) return w.slice(0, -2);
+  if (w.endsWith('s') && !w.endsWith('ss') && w.length > 3) return w.slice(0, -1);
+  return w;
+}
+
+function tokenizeLocal(text) {
+  const raw = (text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9+#-]+/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 1 && !NOTE_STOP_WORDS.has(w));
+  const out = [];
+  for (const w of raw) {
+    out.push(w);
+    const s = stemToken(w);
+    if (s !== w && s.length > 1) out.push(s);
+  }
+  return out;
+}
+
+function searchOpenNote(query, topK = 3) {
+  const queryLower = (query || '').toLowerCase().trim();
+  if (!queryLower) return [];
+  const queryTokens = Array.from(new Set(tokenizeLocal(queryLower)));
+  if (queryTokens.length === 0) return [];
+
+  // Group editor blocks into logical sections (by heading or Q: question)
+  const blocks = editor.querySelectorAll('h1, h2, h3, h4, p, div, li');
+  const sections = [];
+  let current = null;
+
+  for (const el of blocks) {
+    if (el.querySelector('h1, h2, h3, h4, p, div, ul, ol, table')) continue;
+    const text = (el.innerText || '').trim();
+    if (!text) continue;
+
+    const isStart =
+      /^H[1-4]$/.test(el.tagName) ||
+      /^Q:\s*/i.test(text) ||
+      (/^\d+\.\s+\S/.test(text) && text.length <= 120) ||
+      (/^[A-Z]\.\s+\S/.test(text) && text.length <= 120);
+
+    if (isStart || !current || current.text.length > 900) {
+      current = {
+        el,
+        heading: isStart ? text.slice(0, 110) : current?.heading || 'This Note',
+        lines: isStart ? [] : [text],
+        text: isStart ? '' : text,
+      };
+      if (isStart) {
+        current.lines.push(text);
+        current.text = text;
+      }
+      sections.push(current);
+    } else {
+      current.lines.push(text);
+      current.text = current.lines.join('\n');
+    }
+  }
+
+  const scored = [];
+  for (const sec of sections) {
+    const lower = sec.text.toLowerCase();
+    const headingLower = sec.heading.toLowerCase();
+    const tokens = tokenizeLocal(sec.text);
+    const tokenSet = new Set(tokens);
+    let score = 0;
+    let matched = 0;
+
+    for (const term of queryTokens) {
+      let hit = tokenSet.has(term);
+      if (!hit && term.length >= 3) {
+        for (const t of tokenSet) {
+          if (t.length >= 3 && (t.startsWith(term) || term.startsWith(t))) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (hit) {
+        matched++;
+        score += 4;
+        if (headingLower.includes(term)) score += 3;
+      }
+    }
+
+    if (queryLower.length >= 3 && lower.includes(queryLower)) {
+      score += 8;
+      matched = Math.max(matched, 1);
+    }
+
+    if (matched === 0) continue;
+    score *= 1 + (matched / queryTokens.length) * 0.6;
+
+    // Strip duplicate heading line from body preview when identical
+    const bodyLines =
+      sec.lines.length > 1 && sec.lines[0] === sec.heading ? sec.lines.slice(1) : sec.lines;
+
+    scored.push({
+      heading: sec.heading,
+      text: bodyLines.join('\n') || sec.text,
+      score: Number(score.toFixed(2)),
+      source: 'note',
+      el: sec.el,
+    });
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, topK);
+}
+
+function mergeLookupHits(noteHits, docHits, limit = 5) {
+  const normalizedDocs = (docHits || []).map((h) => ({ ...h, source: 'docs' }));
+  // Show top matches from the opened note first, followed by knowledge.md matches
+  const combined = [...noteHits.slice(0, 3), ...normalizedDocs.slice(0, 3)];
+  return combined.slice(0, limit);
+}
+
 function insertSnippetIntoNote(text) {
   const block = document.createElement('div');
   block.style.marginTop = (editor.innerText || '').trim() ? '8px' : '0';
@@ -246,7 +659,7 @@ function insertSnippetIntoNote(text) {
   scheduleSave();
 }
 
-function renderLookupHits(hits, emptyMessage = 'No matching answers found in knowledge.md.') {
+function renderLookupHits(hits, emptyMessage = 'No matching answers found in this note or knowledge.md.') {
   lookupResults.innerHTML = '';
   if (!hits || hits.length === 0) {
     const empty = document.createElement('div');
@@ -257,9 +670,10 @@ function renderLookupHits(hits, emptyMessage = 'No matching answers found in kno
   }
 
   hits.forEach((hit) => {
+    const isFromNote = hit.source === 'note';
     const card = document.createElement('div');
     card.className = 'lookup-card';
-    card.title = 'Click to insert into sticky note';
+    card.title = isFromNote ? 'Click to jump to this section in note' : 'Click to insert into sticky note';
 
     const header = document.createElement('div');
     header.className = 'lookup-card-header';
@@ -268,12 +682,22 @@ function renderLookupHits(hits, emptyMessage = 'No matching answers found in kno
     title.className = 'lookup-card-title';
     title.textContent = hit.heading;
 
+    const right = document.createElement('div');
+    right.className = 'lookup-card-right';
+
+    const badge = document.createElement('span');
+    badge.className = `source-badge ${isFromNote ? 'note' : 'docs'}`;
+    badge.textContent = isFromNote ? 'This Note' : 'knowledge.md';
+
     const hint = document.createElement('span');
     hint.className = 'lookup-card-hint';
-    hint.textContent = 'Click to insert';
+    hint.textContent = isFromNote ? 'Jump ↓' : 'Insert +';
+
+    right.appendChild(badge);
+    right.appendChild(hint);
 
     header.appendChild(title);
-    header.appendChild(hint);
+    header.appendChild(right);
 
     const body = document.createElement('div');
     body.className = 'lookup-card-body';
@@ -283,11 +707,18 @@ function renderLookupHits(hits, emptyMessage = 'No matching answers found in kno
     card.appendChild(body);
 
     card.addEventListener('click', () => {
-      insertSnippetIntoNote(hit.text);
-      saveStatus.textContent = 'Inserted';
-      setTimeout(() => {
-        if (saveStatus.textContent === 'Inserted') saveStatus.textContent = 'Saved';
-      }, 1500);
+      if (isFromNote && hit.el) {
+        hit.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        hit.el.classList.remove('outline-flash');
+        void hit.el.offsetWidth;
+        hit.el.classList.add('outline-flash');
+      } else {
+        insertSnippetIntoNote(hit.text);
+        saveStatus.textContent = 'Inserted';
+        setTimeout(() => {
+          if (saveStatus.textContent === 'Inserted') saveStatus.textContent = 'Saved';
+        }, 1500);
+      }
     });
 
     lookupResults.appendChild(card);
@@ -301,13 +732,16 @@ async function runLocalLookup(query) {
   if (!trimmed) {
     const hint = document.createElement('div');
     hint.className = 'lookup-empty';
-    hint.textContent = 'Type or click 🎤 to search all of knowledge.md instantly.';
+    hint.textContent = 'Type or click 🎤 to search this note and knowledge.md instantly.';
     lookupResults.appendChild(hint);
     return;
   }
 
-  const hits = await window.stickyAPI.searchKnowledge(trimmed, 4);
-  renderLookupHits(hits);
+  const [noteHits, docHits] = await Promise.all([
+    Promise.resolve(searchOpenNote(trimmed, 3)),
+    window.stickyAPI.searchKnowledge(trimmed, 3),
+  ]);
+  renderLookupHits(mergeLookupHits(noteHits, docHits, 5));
 }
 
 function toggleLookupPanel(forceOpen) {
@@ -473,9 +907,11 @@ async function processUtterance(chunks, sampleRate) {
       lookupPanel.classList.remove('hidden');
       btnDocs.classList.add('active');
       lookupInput.value = res.transcript;
+      const noteHits = searchOpenNote(res.transcript, 3);
+      const merged = mergeLookupHits(noteHits, res.hits, 5);
       renderLookupHits(
-        res.hits,
-        `Heard: "${res.transcript}" — no matching section in knowledge.md`
+        merged,
+        `Heard: "${res.transcript}" — no matching section in this note or knowledge.md`
       );
     }
   } finally {
@@ -589,6 +1025,112 @@ btnLive.addEventListener('click', () => {
 
 window.addEventListener('beforeunload', () => {
   if (liveActive) stopLiveListen();
+});
+
+// --- Instant Hover Tooltips with Shortcut Keys ---
+const tooltipEl = document.getElementById('app-tooltip');
+const isMac = window.stickyAPI.platform === 'darwin';
+let tooltipTimer = null;
+
+function formatShortcutForPlatform(key) {
+  if (!key) return '';
+  if (isMac) return key;
+  return key
+    .replace(/⌘/g, 'Ctrl+')
+    .replace(/⇧/g, 'Shift+')
+    .replace(/⌫/g, 'Del');
+}
+
+function showTooltip(target) {
+  const label = target.dataset.tip;
+  if (!label) return;
+  const key = formatShortcutForPlatform(target.dataset.key || '');
+
+  tooltipEl.innerHTML = '';
+  const textSpan = document.createElement('span');
+  textSpan.textContent = label;
+  tooltipEl.appendChild(textSpan);
+
+  if (key) {
+    const kbd = document.createElement('kbd');
+    kbd.textContent = key;
+    tooltipEl.appendChild(kbd);
+  }
+
+  tooltipEl.classList.remove('hidden');
+
+  const rect = target.getBoundingClientRect();
+  const tipRect = tooltipEl.getBoundingClientRect();
+  const pad = 6;
+
+  // Place below top-bar buttons and above bottom-bar buttons
+  const placeBelow = rect.top < window.innerHeight / 2;
+  let top = placeBelow ? rect.bottom + pad : rect.top - tipRect.height - pad;
+  let left = rect.left + rect.width / 2 - tipRect.width / 2;
+
+  left = Math.max(6, Math.min(window.innerWidth - tipRect.width - 6, left));
+  top = Math.max(6, Math.min(window.innerHeight - tipRect.height - 6, top));
+
+  tooltipEl.style.left = `${Math.round(left)}px`;
+  tooltipEl.style.top = `${Math.round(top)}px`;
+}
+
+function hideTooltip() {
+  clearTimeout(tooltipTimer);
+  tooltipEl.classList.add('hidden');
+}
+
+document.addEventListener('mouseover', (e) => {
+  const target = e.target.closest('[data-tip]');
+  if (!target) return;
+  clearTimeout(tooltipTimer);
+  tooltipTimer = setTimeout(() => showTooltip(target), 140);
+});
+
+document.addEventListener('mouseout', (e) => {
+  const target = e.target.closest('[data-tip]');
+  if (target) hideTooltip();
+});
+
+document.addEventListener('mousedown', hideTooltip);
+
+// --- Global Note Keyboard Shortcuts matching all button tooltips ---
+document.addEventListener('keydown', (e) => {
+  const mod = isMac ? e.metaKey : e.ctrlKey;
+  if (!mod) return;
+  const k = e.key.toLowerCase();
+
+  if (e.shiftKey) {
+    if (k === 'p') {
+      e.preventDefault();
+      btnPrivacy.click();
+    } else if (k === 't') {
+      e.preventDefault();
+      btnPin.click();
+    } else if (k === 'm') {
+      e.preventDefault();
+      btnMaximize.click();
+    } else if (k === 'h') {
+      e.preventDefault();
+      btnHeading.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    } else if (k === '8') {
+      e.preventDefault();
+      document.execCommand('insertUnorderedList', false);
+      scheduleSave();
+    } else if (k === 'd') {
+      e.preventDefault();
+      btnMic.click();
+    } else if (k === 'l') {
+      e.preventDefault();
+      btnLive.click();
+    } else if (e.key === 'Backspace' || e.key === 'Delete') {
+      e.preventDefault();
+      btnDelete.click();
+    }
+  } else if (k === 'm') {
+    e.preventDefault();
+    btnMinimize.click();
+  }
 });
 
 // Keep synced if updated externally

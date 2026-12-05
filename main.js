@@ -283,6 +283,25 @@ function registerIpcHandlers() {
     return true;
   });
 
+  ipcMain.handle('window:minimizeNote', (_event, id) => {
+    const win = noteWindows.get(id);
+    if (win && !win.isDestroyed()) {
+      win.minimize();
+    }
+    return true;
+  });
+
+  ipcMain.handle('window:toggleMaximizeNote', (_event, id) => {
+    const win = noteWindows.get(id);
+    if (!win || win.isDestroyed()) return { maximized: false };
+    if (win.isMaximized()) {
+      win.unmaximize();
+    } else {
+      win.maximize();
+    }
+    return { maximized: win.isMaximized() };
+  });
+
   ipcMain.handle('window:togglePin', (_event, id) => {
     const note = store.getById(id);
     if (!note) return null;
