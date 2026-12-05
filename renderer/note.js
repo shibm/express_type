@@ -1,7 +1,8 @@
 const params = new URLSearchParams(window.location.search);
 const noteId = params.get('id');
 
-const editor = document.getElementById('editor');
+let editor = null; // Set to Summernote's .note-editable element on init
+const $summernoteHost = window.jQuery('#summernote-host');
 const saveStatus = document.getElementById('save-status');
 const btnNew = document.getElementById('btn-new');
 const btnColor = document.getElementById('btn-color');
@@ -18,17 +19,7 @@ const btnDocs = document.getElementById('btn-docs');
 const btnLive = document.getElementById('btn-live');
 const btnOutline = document.getElementById('btn-outline');
 const btnEditorBar = document.getElementById('btn-editor-bar');
-const richToolbar = document.getElementById('rich-toolbar');
-const rtBlock = document.getElementById('rt-block');
-const rtSize = document.getElementById('rt-size');
-const rtForecolor = document.getElementById('rt-forecolor');
-const rtHilite = document.getElementById('rt-hilite');
-const btnInlineCode = document.getElementById('btn-inline-code');
-const btnChecklist = document.getElementById('btn-checklist');
-const btnCodeblock = document.getElementById('btn-codeblock');
-const btnTable = document.getElementById('btn-table');
 const btnOutlineClose = document.getElementById('btn-outline-close');
-const btnHeading = document.getElementById('btn-heading');
 const outlineSidebar = document.getElementById('outline-sidebar');
 const outlineResizer = document.getElementById('outline-resizer');
 const outlineFilter = document.getElementById('outline-filter');
@@ -45,6 +36,7 @@ let saveTimer = null;
 let recognition = null;
 let isListening = false;
 let lookupTimer = null;
+let isHydrating = false;
 
 function applyNoteState(note) {
   currentNote = note;
@@ -60,192 +52,74 @@ function applyNoteState(note) {
     : 'Visible in Screen Share';
 }
 
+function initSummernote(initialHtml) {
+  $summernoteHost.summernote({
+    placeholder: 'Take a note...',
+    tabsize: 2,
+    disableResizeEditor: true,
+    dialogsInBody: true,
+    toolbar: [
+      ['style', ['style']],
+      ['font', ['bold', 'italic', 'underline', 'strikethrough', 'clear']],
+      ['fontsize', ['fontsize']],
+      ['color', ['color']],
+      ['para', ['ul', 'ol', 'paragraph']],
+      ['table', ['table']],
+      ['insert', ['link', 'picture', 'hr']],
+      ['view', ['codeview']],
+    ],
+    callbacks: {
+      onChange: () => {
+        if (!isHydrating) {
+          scheduleSave();
+        }
+      },
+    },
+  });
+
+  editor = document.querySelector('.note-editable');
+  if (editor) {
+    editor.addEventListener('scroll', updateActiveOutlineOnScroll);
+  }
+
+  isHydrating = true;
+  $summernoteHost.summernote('code', initialHtml || '');
+  isHydrating = false;
+}
+
 async function init() {
   if (!noteId) return;
   const note = await window.stickyAPI.getNote(noteId);
   if (!note) return;
 
   applyNoteState(note);
-  editor.innerHTML = note.content || '';
+  initSummernote(note.content || '');
   refreshOutline();
-  editor.focus();
+  $summernoteHost.summernote('focus');
 }
 
 function scheduleSave() {
+  if (!editor) return;
   saveStatus.textContent = 'Saving...';
   scheduleOutlineRefresh();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
-    const content = editor.innerHTML;
+    const content = $summernoteHost.summernote('code');
     const plainText = (editor.innerText || '').trim();
     await window.stickyAPI.updateNote(noteId, { content, plainText });
     saveStatus.textContent = 'Saved';
   }, 300);
 }
 
-editor.addEventListener('input', scheduleSave);
-
-// Formatting buttons (bottom toolbar + top rich text toolbar)
-document.querySelectorAll('.fmt-btn[data-cmd], .rt-btn[data-cmd]').forEach((btn) => {
-  btn.addEventListener('mousedown', (e) => {
-    e.preventDefault(); // preserve text selection
-    const cmd = btn.dataset.cmd;
-    editor.focus();
-    document.execCommand(cmd, false);
-    updateToolbarActiveStates();
-    scheduleSave();
-  });
-});
-
-// Toggle Rich Text Editor toolbar (Aa / Cmd+E)
+// Toggle Summernote toolbar (Aa / Cmd+E)
 function toggleRichToolbar(forceOpen) {
-  const shouldOpen =
-    typeof forceOpen === 'boolean' ? forceOpen : richToolbar.classList.contains('hidden');
-  richToolbar.classList.toggle('hidden', !shouldOpen);
+  const isHidden = document.body.classList.contains('toolbar-hidden');
+  const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : isHidden;
+  document.body.classList.toggle('toolbar-hidden', !shouldOpen);
   btnEditorBar.classList.toggle('active', shouldOpen);
 }
 
 btnEditorBar.addEventListener('click', () => toggleRichToolbar());
-
-// Block Style dropdown (Normal / H1 / H2 / H3)
-rtBlock.addEventListener('change', () => {
-  editor.focus();
-  document.execCommand('formatBlock', false, rtBlock.value);
-  scheduleSave();
-});
-
-// Font Size dropdown
-rtSize.addEventListener('change', () => {
-  editor.style.fontSize = `${rtSize.value}px`;
-});
-
-// Text Color & Highlight Color
-rtForecolor.addEventListener('input', () => {
-  editor.focus();
-  document.execCommand('foreColor', false, rtForecolor.value);
-  scheduleSave();
-});
-
-rtHilite.addEventListener('input', () => {
-  editor.focus();
-  document.execCommand('hiliteColor', false, rtHilite.value);
-  scheduleSave();
-});
-
-// Inline Code (<code>...</code>)
-btnInlineCode.addEventListener('mousedown', (e) => {
-  e.preventDefault();
-  editor.focus();
-  const sel = window.getSelection();
-  const selected = sel ? sel.toString() : '';
-  const escaped = (selected || 'code')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-  document.execCommand('insertHTML', false, `<code>${escaped}</code>&nbsp;`);
-  scheduleSave();
-});
-
-// Insert Checklist row
-btnChecklist.addEventListener('mousedown', (e) => {
-  e.preventDefault();
-  editor.focus();
-  document.execCommand(
-    'insertHTML',
-    false,
-    '<div class="todo-row"><input type="checkbox" /><span>Task item</span></div>'
-  );
-  scheduleSave();
-});
-
-// Insert Code Block
-btnCodeblock.addEventListener('mousedown', (e) => {
-  e.preventDefault();
-  editor.focus();
-  const sel = window.getSelection();
-  const selected = sel ? sel.toString() : '';
-  const escaped = (selected || '// code here')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-  document.execCommand('insertHTML', false, `<pre>${escaped}</pre><div><br></div>`);
-  scheduleSave();
-});
-
-// Insert 3x3 Table
-btnTable.addEventListener('mousedown', (e) => {
-  e.preventDefault();
-  editor.focus();
-  document.execCommand(
-    'insertHTML',
-    false,
-    '<table><thead><tr><th>Column 1</th><th>Column 2</th><th>Column 3</th></tr></thead><tbody><tr><td>Cell</td><td>Cell</td><td>Cell</td></tr><tr><td>Cell</td><td>Cell</td><td>Cell</td></tr></tbody></table><div><br></div>'
-  );
-  scheduleSave();
-});
-
-// Keep checkboxes clickable & persisted in HTML
-editor.addEventListener('change', (e) => {
-  if (e.target && e.target.type === 'checkbox') {
-    if (e.target.checked) {
-      e.target.setAttribute('checked', 'checked');
-    } else {
-      e.target.removeAttribute('checked');
-    }
-    scheduleSave();
-  }
-});
-
-// Sync active highlight on rich-toolbar buttons as cursor moves
-function updateToolbarActiveStates() {
-  const cmds = ['bold', 'italic', 'underline', 'strikeThrough', 'insertUnorderedList', 'insertOrderedList'];
-  cmds.forEach((cmd) => {
-    let active = false;
-    try {
-      active = document.queryCommandState(cmd);
-    } catch {
-      active = false;
-    }
-    document.querySelectorAll(`.rt-btn[data-cmd="${cmd}"]`).forEach((b) => {
-      b.classList.toggle('active', active);
-    });
-  });
-
-  const sel = window.getSelection();
-  let node = sel?.anchorNode;
-  let blockTag = 'div';
-  while (node && node !== editor) {
-    if (node.nodeType === 1 && /^H[1-3]$/.test(node.tagName)) {
-      blockTag = node.tagName.toLowerCase();
-      break;
-    }
-    node = node.parentNode;
-  }
-  rtBlock.value = blockTag;
-}
-
-document.addEventListener('selectionchange', () => {
-  if (document.activeElement === editor) {
-    updateToolbarActiveStates();
-  }
-});
-
-// Toggle Heading (H2 <-> Normal text)
-btnHeading.addEventListener('mousedown', (e) => {
-  e.preventDefault();
-  const sel = window.getSelection();
-  let node = sel?.anchorNode;
-  let insideHeading = false;
-  while (node && node !== editor) {
-    if (node.nodeType === 1 && /^H[1-4]$/.test(node.tagName)) {
-      insideHeading = true;
-      break;
-    }
-    node = node.parentNode;
-  }
-  document.execCommand('formatBlock', false, insideHeading ? 'div' : 'h2');
-  scheduleSave();
-});
 
 // --- Google Docs-style Document Outline Sidebar ---
 let outlineItems = [];
@@ -283,15 +157,19 @@ function getBlockVisualHeadingInfo(el) {
 }
 
 function extractHeadingsFromEditor() {
+  if (!editor) return [];
+  const baseSize = Number.parseFloat(window.getComputedStyle(editor).fontSize) || 14;
   const found = [];
   const candidates = editor.querySelectorAll('h1, h2, h3, h4, p, div');
 
   for (const el of candidates) {
     const tag = el.tagName;
+    if (el.closest('table, pre, code')) continue;
+
     const text = (el.innerText || '').trim().replace(/\s+/g, ' ');
     if (!text) continue;
 
-    // 1. Semantic headings (works even inside Google Docs <b id="docs-internal-guid-..."> wrappers)
+    // 1. Real semantic headings (<h1>–<h4>)
     if (/^H[1-4]$/.test(tag)) {
       found.push({
         el,
@@ -301,11 +179,11 @@ function extractHeadingsFromEditor() {
       continue;
     }
 
-    // 2. For P / DIV, skip wrapper containers and list/table items
-    if (el.closest('li, table, pre, code')) continue;
+    // 2. Skip wrapper containers and list items for <p> / <div>
+    if (el.closest('li')) continue;
     if (el.querySelector('h1, h2, h3, h4, p, div, ul, ol, table')) continue;
 
-    // Markdown heading typed directly: "# Title" / "## Sub"
+    // Explicit Markdown heading typed directly ("# Title" / "## Sub")
     const mdMatch = text.match(/^(#{1,4})\s+(.+)/);
     if (mdMatch) {
       found.push({
@@ -316,33 +194,18 @@ function extractHeadingsFromEditor() {
       continue;
     }
 
-    // Numbered or lettered section heading: "0. Self-Introduction", "1. Node.js...", "C. Full-Stack..."
-    if (
-      (/^\d+\.\s+\S/.test(text) || /^[A-Z]\.\s+\S/.test(text)) &&
-      text.length <= 120
-    ) {
-      found.push({
-        el,
-        text,
-        level: 1,
-      });
-      continue;
-    }
+    // 3. Google Docs pasted headings: ONLY match text with a genuinely LARGER font size
+    //    than normal body text (never normal-sized bold sentences or code lines).
+    if (text.length > 130 || text.endsWith(':') || text.endsWith(';')) continue;
+    if (/^(Q|A):/i.test(text)) continue;
 
-    // Standalone bold or large-font heading (e.g., Google Docs styled headings)
-    if (
-      text.length >= 3 &&
-      text.length <= 100 &&
-      !text.startsWith('•') &&
-      !text.startsWith('-') &&
-      !/^(Q|A):/i.test(text)
-    ) {
-      const { isBold, maxFontSize } = getBlockVisualHeadingInfo(el);
-      if (maxFontSize >= 17) {
-        found.push({ el, text, level: 1 });
-      } else if ((isBold && !text.endsWith('.')) || maxFontSize >= 15.5) {
-        found.push({ el, text, level: 2 });
-      }
+    const { isBold, maxFontSize } = getBlockVisualHeadingInfo(el);
+    if (maxFontSize >= baseSize + 4) {
+      // H1 / H2 equivalent (e.g. >= 18px on 14px base)
+      found.push({ el, text, level: 1 });
+    } else if (maxFontSize >= baseSize + 2 && isBold && !text.endsWith('.')) {
+      // H3 equivalent (e.g. >= 16px bold, like "Nginx & Load Balancing", "A. Observability...")
+      found.push({ el, text, level: 2 });
     }
   }
 
@@ -350,8 +213,8 @@ function extractHeadingsFromEditor() {
 }
 
 function updateActiveOutlineOnScroll() {
-  if (outlineSidebar.classList.contains('hidden') || outlineItems.length === 0) return;
-  const wrapRect = editorWrap.getBoundingClientRect();
+  if (!editor || outlineSidebar.classList.contains('hidden') || outlineItems.length === 0) return;
+  const wrapRect = editor.getBoundingClientRect();
   let activeIdx = 0;
 
   for (let i = 0; i < outlineItems.length; i++) {
@@ -695,6 +558,7 @@ function tokenizeLocal(text) {
 }
 
 function searchOpenNote(query, topK = 3) {
+  if (!editor) return [];
   const queryLower = (query || '').toLowerCase().trim();
   if (!queryLower) return [];
   const queryTokens = Array.from(new Set(tokenizeLocal(queryLower)));
@@ -793,14 +657,14 @@ function mergeLookupHits(noteHits, docHits, limit = 5) {
 }
 
 function insertSnippetIntoNote(text) {
+  if (!editor) return;
   const block = document.createElement('div');
   block.style.marginTop = (editor.innerText || '').trim() ? '8px' : '0';
   block.style.whiteSpace = 'pre-wrap';
   block.textContent = text;
   editor.appendChild(block);
 
-  const wrap = editor.parentElement;
-  if (wrap) wrap.scrollTop = wrap.scrollHeight;
+  editor.scrollTop = editor.scrollHeight;
   scheduleSave();
 }
 
@@ -1260,21 +1124,6 @@ document.addEventListener('keydown', (e) => {
     } else if (k === 'm') {
       e.preventDefault();
       btnMaximize.click();
-    } else if (k === 'h') {
-      e.preventDefault();
-      btnHeading.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    } else if (k === '8') {
-      e.preventDefault();
-      document.execCommand('insertUnorderedList', false);
-      scheduleSave();
-    } else if (k === '7') {
-      e.preventDefault();
-      document.execCommand('insertOrderedList', false);
-      scheduleSave();
-    } else if (k === 'x') {
-      e.preventDefault();
-      document.execCommand('strikeThrough', false);
-      scheduleSave();
     } else if (k === 'd') {
       e.preventDefault();
       btnMic.click();
@@ -1291,9 +1140,6 @@ document.addEventListener('keydown', (e) => {
   } else if (k === 'e') {
     e.preventDefault();
     toggleRichToolbar();
-  } else if (e.key === '`') {
-    e.preventDefault();
-    btnInlineCode.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
   }
 });
 

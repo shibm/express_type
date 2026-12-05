@@ -3,8 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; img-src 'self' data: https:;"
+  />
   <title>Sticky Note</title>
+  <link rel="stylesheet" href="../node_modules/summernote/dist/summernote-lite.min.css" />
   <link rel="stylesheet" href="note.css" />
 </head>
 <body data-theme="yellow">
@@ -26,7 +30,7 @@
           </div>
         </div>
         <button id="btn-outline" class="icon-btn" data-tip="Document Outline" data-key="⌘O" aria-label="Toggle Document Outline">📑</button>
-        <button id="btn-editor-bar" class="icon-btn active" data-tip="Text Editor Toolbar" data-key="⌘E" aria-label="Toggle Text Editor Toolbar">Aa</button>
+        <button id="btn-editor-bar" class="icon-btn active" data-tip="Summernote Toolbar" data-key="⌘E" aria-label="Toggle Summernote Toolbar">Aa</button>
       </div>
 
       <div class="titlebar-right">
@@ -41,62 +45,12 @@
       </div>
     </header>
 
-    <div id="rich-toolbar" class="rich-toolbar" role="toolbar" aria-label="Text Editor Toolbar">
-      <button class="rt-btn" data-cmd="undo" data-tip="Undo" data-key="⌘Z">↩</button>
-      <button class="rt-btn" data-cmd="redo" data-tip="Redo" data-key="⌘⇧Z">↪</button>
-      <span class="rt-sep"></span>
-
-      <select id="rt-block" class="rt-select" data-tip="Text Style" aria-label="Text Style">
-        <option value="div">Normal</option>
-        <option value="h1">Heading 1</option>
-        <option value="h2">Heading 2</option>
-        <option value="h3">Heading 3</option>
-      </select>
-
-      <select id="rt-size" class="rt-select rt-size" data-tip="Font Size" aria-label="Font Size">
-        <option value="12">12</option>
-        <option value="13">13</option>
-        <option value="14" selected>14</option>
-        <option value="16">16</option>
-        <option value="18">18</option>
-        <option value="20">20</option>
-      </select>
-      <span class="rt-sep"></span>
-
-      <button class="rt-btn" data-cmd="bold" data-tip="Bold" data-key="⌘B"><b>B</b></button>
-      <button class="rt-btn" data-cmd="italic" data-tip="Italic" data-key="⌘I"><i>I</i></button>
-      <button class="rt-btn" data-cmd="underline" data-tip="Underline" data-key="⌘U"><u>U</u></button>
-      <button class="rt-btn" data-cmd="strikeThrough" data-tip="Strikethrough" data-key="⌘⇧X"><s>S</s></button>
-      <button id="btn-inline-code" class="rt-btn" data-tip="Inline Code" data-key="⌘`">&lt;/&gt;</button>
-      <span class="rt-sep"></span>
-
-      <label class="rt-color-btn" data-tip="Text Color">
-        <span class="rt-color-letter">A</span>
-        <input id="rt-forecolor" type="color" value="#1f2328" aria-label="Text Color" />
-      </label>
-      <label class="rt-color-btn" data-tip="Highlight Color">
-        <span class="rt-color-hl">🖍</span>
-        <input id="rt-hilite" type="color" value="#fff176" aria-label="Highlight Color" />
-      </label>
-      <span class="rt-sep"></span>
-
-      <button class="rt-btn" data-cmd="insertUnorderedList" data-tip="Bullet List" data-key="⌘⇧8">•</button>
-      <button class="rt-btn" data-cmd="insertOrderedList" data-tip="Numbered List" data-key="⌘⇧7">1.</button>
-      <button id="btn-checklist" class="rt-btn" data-tip="Insert Checklist">☑</button>
-      <button id="btn-codeblock" class="rt-btn" data-tip="Insert Code Block">{}</button>
-      <button id="btn-table" class="rt-btn" data-tip="Insert 3×3 Table">⊞</button>
-      <button class="rt-btn" data-cmd="insertHorizontalRule" data-tip="Insert Divider">—</button>
-      <span class="rt-sep"></span>
-
-      <button class="rt-btn" data-cmd="removeFormat" data-tip="Clear Formatting">Tx</button>
-    </div>
-
     <section id="lookup-panel" class="lookup-panel hidden" aria-label="Search Reference Docs">
       <div class="lookup-bar">
         <input
           id="lookup-input"
           type="search"
-          placeholder="Speak or type to search knowledge.md..."
+          placeholder="Speak or type to search this note & knowledge.md..."
           autocomplete="off"
         />
         <button id="btn-lookup-mic" class="lookup-icon-btn" title="Dictate search query (macOS Dictation)" aria-label="Dictate Search">🎤</button>
@@ -124,26 +78,14 @@
       <div id="outline-resizer" class="outline-resizer hidden" title="Drag to resize outline"></div>
 
       <main class="editor-wrap">
-        <div
-          id="editor"
-          class="editor"
-          contenteditable="true"
-          spellcheck="true"
-          data-placeholder="Take a note..."
-        ></div>
+        <div id="summernote-host"></div>
       </main>
     </div>
 
     <footer class="toolbar">
       <div class="format-buttons">
-        <button id="btn-heading" class="fmt-btn" data-tip="Toggle Heading" data-key="⌘⇧H"><b>H</b></button>
-        <button class="fmt-btn" data-cmd="bold" data-tip="Bold" data-key="⌘B"><b>B</b></button>
-        <button class="fmt-btn" data-cmd="italic" data-tip="Italic" data-key="⌘I"><i>I</i></button>
-        <button class="fmt-btn" data-cmd="underline" data-tip="Underline" data-key="⌘U"><u>U</u></button>
-        <button class="fmt-btn" data-cmd="insertUnorderedList" data-tip="Bullet List" data-key="⌘⇧8">•</button>
-        <span class="toolbar-divider" aria-hidden="true"></span>
-        <button id="btn-mic" class="mic-btn" data-tip="Voice Dictation" data-key="⌘⇧D" aria-label="Voice Dictation">🎤</button>
-        <button id="btn-docs" class="docs-btn" data-tip="Search knowledge.md" data-key="⌘K" aria-label="Search Reference Docs">🔍 Docs</button>
+        <button id="btn-mic" class="mic-btn" data-tip="Voice Dictation" data-key="⌘⇧D" aria-label="Voice Dictation">🎤 Dictate</button>
+        <button id="btn-docs" class="docs-btn" data-tip="Search Note & knowledge.md" data-key="⌘K" aria-label="Search Reference Docs">🔍 Docs</button>
         <button id="btn-live" class="live-btn" data-tip="Live Background Listen" data-key="⌘⇧L" aria-label="Live Background Listen">🎙 Live</button>
       </div>
       <span id="save-status" class="save-status">Saved</span>
@@ -152,6 +94,8 @@
 
   <div id="app-tooltip" class="app-tooltip hidden" role="tooltip"></div>
 
+  <script src="../node_modules/jquery/dist/jquery.min.js"></script>
+  <script src="../node_modules/summernote/dist/summernote-lite.min.js"></script>
   <script src="note.js"></script>
 </body>
 </html>

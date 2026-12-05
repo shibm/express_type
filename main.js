@@ -155,6 +155,7 @@ function openManagerWindow() {
     },
   });
 
+  managerWindow.setContentProtection(true);
   managerWindow.loadFile(path.join(__dirname, 'renderer', 'manager.html'));
 
   managerWindow.on('closed', () => {
