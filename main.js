@@ -11,6 +11,7 @@ const transcriber = new LocalTranscriber(path.join(__dirname, 'models'));
 
 let store;
 const noteWindows = new Map();
+const restoreBounds = new Map();
 let managerWindow = null;
 let isQuitting = false;
 
@@ -117,6 +118,7 @@ function createNoteWindow(note) {
   win.on('closed', () => {
     clearTimeout(boundsTimer);
     noteWindows.delete(note.id);
+    restoreBounds.delete(note.id);
     if (!isQuitting && store.getById(note.id)) {
       store.update(note.id, { isOpen: false, skipTimestamp: true });
       broadcastNotesChanged();
@@ -294,12 +296,33 @@ function registerIpcHandlers() {
   ipcMain.handle('window:toggleMaximizeNote', (_event, id) => {
     const win = noteWindows.get(id);
     if (!win || win.isDestroyed()) return { maximized: false };
-    if (win.isMaximized()) {
-      win.unmaximize();
-    } else {
-      win.maximize();
+
+    const current = win.getBounds();
+    const workArea = screen.getDisplayMatching(current).workArea;
+    const isEffectivelyMaximized =
+      restoreBounds.has(id) ||
+      win.isMaximized() ||
+      (Math.abs(current.width - workArea.width) <= 10 &&
+        Math.abs(current.height - workArea.height) <= 10);
+
+    if (isEffectivelyMaximized) {
+      const prev = restoreBounds.get(id) || {
+        x: Math.round(workArea.x + workArea.width - 420),
+        y: Math.round(workArea.y + 80),
+        width: 380,
+        height: 440,
+      };
+      restoreBounds.delete(id);
+      if (win.isMaximized()) {
+        win.unmaximize();
+      }
+      win.setBounds(prev, true);
+      return { maximized: false };
     }
-    return { maximized: win.isMaximized() };
+
+    restoreBounds.set(id, current);
+    win.setBounds(workArea, true);
+    return { maximized: true };
   });
 
   ipcMain.handle('window:togglePin', (_event, id) => {
