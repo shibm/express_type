@@ -514,8 +514,32 @@ body[data-theme="dark"] .outline-item.active::before {
   background: rgba(0, 0, 0, 0.08);
 }
 
+/* Override hardcoded inline black text / white backgrounds pasted from Google Docs in Dark theme */
+body[data-theme="dark"] .editor,
+body[data-theme="dark"] .editor * {
+  color: var(--text) !important;
+  background-color: transparent !important;
+}
+
+body[data-theme="dark"] .editor a {
+  color: #93c5fd !important;
+}
+
 body[data-theme="dark"] .editor code {
-  background: rgba(255, 255, 255, 0.12);
+  background-color: rgba(255, 255, 255, 0.14) !important;
+  color: #f3f4f6 !important;
+}
+
+body[data-theme="dark"] .editor pre {
+  background-color: rgba(0, 0, 0, 0.35) !important;
+}
+
+body[data-theme="dark"] .editor table {
+  background-color: rgba(255, 255, 255, 0.05) !important;
+}
+
+body[data-theme="dark"] .editor th {
+  background-color: rgba(255, 255, 255, 0.1) !important;
 }
 
 .editor pre {
