@@ -853,10 +853,15 @@ function renderLookupHits(hits, emptyMessage = 'No matching answers found in thi
 
     card.addEventListener('click', () => {
       if (isFromNote && hit.el) {
-        hit.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        hit.el.classList.remove('outline-flash');
-        void hit.el.offsetWidth;
-        hit.el.classList.add('outline-flash');
+        lookupInput.value = '';
+        lookupResults.innerHTML = '';
+        toggleLookupPanel(false);
+        requestAnimationFrame(() => {
+          hit.el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          hit.el.classList.remove('outline-flash');
+          void hit.el.offsetWidth;
+          hit.el.classList.add('outline-flash');
+        });
       } else {
         insertSnippetIntoNote(hit.text);
         saveStatus.textContent = 'Inserted';
