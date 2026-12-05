@@ -17,6 +17,16 @@ const btnMic = document.getElementById('btn-mic');
 const btnDocs = document.getElementById('btn-docs');
 const btnLive = document.getElementById('btn-live');
 const btnOutline = document.getElementById('btn-outline');
+const btnEditorBar = document.getElementById('btn-editor-bar');
+const richToolbar = document.getElementById('rich-toolbar');
+const rtBlock = document.getElementById('rt-block');
+const rtSize = document.getElementById('rt-size');
+const rtForecolor = document.getElementById('rt-forecolor');
+const rtHilite = document.getElementById('rt-hilite');
+const btnInlineCode = document.getElementById('btn-inline-code');
+const btnChecklist = document.getElementById('btn-checklist');
+const btnCodeblock = document.getElementById('btn-codeblock');
+const btnTable = document.getElementById('btn-table');
 const btnOutlineClose = document.getElementById('btn-outline-close');
 const btnHeading = document.getElementById('btn-heading');
 const outlineSidebar = document.getElementById('outline-sidebar');
@@ -75,14 +85,149 @@ function scheduleSave() {
 
 editor.addEventListener('input', scheduleSave);
 
-// Formatting buttons
-document.querySelectorAll('.fmt-btn[data-cmd]').forEach((btn) => {
+// Formatting buttons (bottom toolbar + top rich text toolbar)
+document.querySelectorAll('.fmt-btn[data-cmd], .rt-btn[data-cmd]').forEach((btn) => {
   btn.addEventListener('mousedown', (e) => {
     e.preventDefault(); // preserve text selection
     const cmd = btn.dataset.cmd;
+    editor.focus();
     document.execCommand(cmd, false);
+    updateToolbarActiveStates();
     scheduleSave();
   });
+});
+
+// Toggle Rich Text Editor toolbar (Aa / Cmd+E)
+function toggleRichToolbar(forceOpen) {
+  const shouldOpen =
+    typeof forceOpen === 'boolean' ? forceOpen : richToolbar.classList.contains('hidden');
+  richToolbar.classList.toggle('hidden', !shouldOpen);
+  btnEditorBar.classList.toggle('active', shouldOpen);
+}
+
+btnEditorBar.addEventListener('click', () => toggleRichToolbar());
+
+// Block Style dropdown (Normal / H1 / H2 / H3)
+rtBlock.addEventListener('change', () => {
+  editor.focus();
+  document.execCommand('formatBlock', false, rtBlock.value);
+  scheduleSave();
+});
+
+// Font Size dropdown
+rtSize.addEventListener('change', () => {
+  editor.style.fontSize = `${rtSize.value}px`;
+});
+
+// Text Color & Highlight Color
+rtForecolor.addEventListener('input', () => {
+  editor.focus();
+  document.execCommand('foreColor', false, rtForecolor.value);
+  scheduleSave();
+});
+
+rtHilite.addEventListener('input', () => {
+  editor.focus();
+  document.execCommand('hiliteColor', false, rtHilite.value);
+  scheduleSave();
+});
+
+// Inline Code (<code>...</code>)
+btnInlineCode.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  editor.focus();
+  const sel = window.getSelection();
+  const selected = sel ? sel.toString() : '';
+  const escaped = (selected || 'code')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  document.execCommand('insertHTML', false, `<code>${escaped}</code>&nbsp;`);
+  scheduleSave();
+});
+
+// Insert Checklist row
+btnChecklist.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  editor.focus();
+  document.execCommand(
+    'insertHTML',
+    false,
+    '<div class="todo-row"><input type="checkbox" /><span>Task item</span></div>'
+  );
+  scheduleSave();
+});
+
+// Insert Code Block
+btnCodeblock.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  editor.focus();
+  const sel = window.getSelection();
+  const selected = sel ? sel.toString() : '';
+  const escaped = (selected || '// code here')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  document.execCommand('insertHTML', false, `<pre>${escaped}</pre><div><br></div>`);
+  scheduleSave();
+});
+
+// Insert 3x3 Table
+btnTable.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  editor.focus();
+  document.execCommand(
+    'insertHTML',
+    false,
+    '<table><thead><tr><th>Column 1</th><th>Column 2</th><th>Column 3</th></tr></thead><tbody><tr><td>Cell</td><td>Cell</td><td>Cell</td></tr><tr><td>Cell</td><td>Cell</td><td>Cell</td></tr></tbody></table><div><br></div>'
+  );
+  scheduleSave();
+});
+
+// Keep checkboxes clickable & persisted in HTML
+editor.addEventListener('change', (e) => {
+  if (e.target && e.target.type === 'checkbox') {
+    if (e.target.checked) {
+      e.target.setAttribute('checked', 'checked');
+    } else {
+      e.target.removeAttribute('checked');
+    }
+    scheduleSave();
+  }
+});
+
+// Sync active highlight on rich-toolbar buttons as cursor moves
+function updateToolbarActiveStates() {
+  const cmds = ['bold', 'italic', 'underline', 'strikeThrough', 'insertUnorderedList', 'insertOrderedList'];
+  cmds.forEach((cmd) => {
+    let active = false;
+    try {
+      active = document.queryCommandState(cmd);
+    } catch {
+      active = false;
+    }
+    document.querySelectorAll(`.rt-btn[data-cmd="${cmd}"]`).forEach((b) => {
+      b.classList.toggle('active', active);
+    });
+  });
+
+  const sel = window.getSelection();
+  let node = sel?.anchorNode;
+  let blockTag = 'div';
+  while (node && node !== editor) {
+    if (node.nodeType === 1 && /^H[1-3]$/.test(node.tagName)) {
+      blockTag = node.tagName.toLowerCase();
+      break;
+    }
+    node = node.parentNode;
+  }
+  rtBlock.value = blockTag;
+}
+
+document.addEventListener('selectionchange', () => {
+  if (document.activeElement === editor) {
+    updateToolbarActiveStates();
+  }
 });
 
 // Toggle Heading (H2 <-> Normal text)
@@ -1117,6 +1262,14 @@ document.addEventListener('keydown', (e) => {
       e.preventDefault();
       document.execCommand('insertUnorderedList', false);
       scheduleSave();
+    } else if (k === '7') {
+      e.preventDefault();
+      document.execCommand('insertOrderedList', false);
+      scheduleSave();
+    } else if (k === 'x') {
+      e.preventDefault();
+      document.execCommand('strikeThrough', false);
+      scheduleSave();
     } else if (k === 'd') {
       e.preventDefault();
       btnMic.click();
@@ -1130,6 +1283,12 @@ document.addEventListener('keydown', (e) => {
   } else if (k === 'm') {
     e.preventDefault();
     btnMinimize.click();
+  } else if (k === 'e') {
+    e.preventDefault();
+    toggleRichToolbar();
+  } else if (e.key === '`') {
+    e.preventDefault();
+    btnInlineCode.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
   }
 });
 
