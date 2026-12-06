@@ -78,6 +78,13 @@
       <div id="outline-resizer" class="outline-resizer hidden" title="Drag to resize outline"></div>
 
       <main class="editor-wrap">
+        <div id="find-bar" class="find-bar hidden" role="search" aria-label="Find in Note">
+          <input id="find-input" type="text" placeholder="Find in note..." autocomplete="off" />
+          <span id="find-count" class="find-count"></span>
+          <button id="btn-find-prev" class="find-btn" title="Previous Match (Shift+Enter)" aria-label="Previous Match">↑</button>
+          <button id="btn-find-next" class="find-btn" title="Next Match (Enter)" aria-label="Next Match">↓</button>
+          <button id="btn-find-close" class="find-btn" title="Close (Esc)" aria-label="Close Find">×</button>
+        </div>
         <div id="summernote-host"></div>
       </main>
     </div>

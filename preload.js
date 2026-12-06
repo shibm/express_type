@@ -22,9 +22,16 @@ contextBridge.exposeInMainWorld('stickyAPI', {
   getLiveStatus: () => ipcRenderer.invoke('live:status'),
   ensureMicAccess: () => ipcRenderer.invoke('live:ensureMic'),
   transcribeAndSearch: (wavBytes) => ipcRenderer.invoke('live:transcribeAndSearch', wavBytes),
+  findInPage: (text, options) => ipcRenderer.invoke('find:inPage', text, options),
+  stopFindInPage: () => ipcRenderer.invoke('find:stop'),
   platform: process.platform,
 
   // Reactive sync events
+  onFindResult: (callback) => {
+    const listener = (_event, result) => callback(result);
+    ipcRenderer.on('find:result', listener);
+    return () => ipcRenderer.removeListener('find:result', listener);
+  },
   onNotesChanged: (callback) => {
     const listener = (_event, notes) => callback(notes);
     ipcRenderer.on('notes:changed', listener);

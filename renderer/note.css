@@ -456,6 +456,7 @@ body[data-theme="dark"] .outline-item.active::before {
 }
 
 .editor-wrap {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -463,6 +464,87 @@ body[data-theme="dark"] .outline-item.active::before {
   flex-direction: column;
   overflow: hidden;
   padding: 0;
+}
+
+/* Cmd+F Find-in-Note floating bar */
+.find-bar {
+  position: absolute;
+  top: 40px;
+  right: 12px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+}
+
+body.toolbar-hidden .find-bar {
+  top: 8px;
+}
+
+body[data-theme="dark"] .find-bar {
+  background: #2b2d35;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.find-bar.hidden {
+  display: none;
+}
+
+#find-input {
+  width: 170px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #1f2328;
+  font-size: 12px;
+  padding: 2px 4px;
+}
+
+body[data-theme="dark"] #find-input {
+  color: #f3f4f6;
+}
+
+.find-count {
+  font-size: 11px;
+  color: #6b7280;
+  min-width: 34px;
+  text-align: right;
+  padding-right: 2px;
+}
+
+body[data-theme="dark"] .find-count {
+  color: #9ca3af;
+}
+
+.find-btn {
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #374151;
+  font-size: 12px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body[data-theme="dark"] .find-btn {
+  color: #e5e7eb;
+}
+
+.find-btn:hover {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+body[data-theme="dark"] .find-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
 }
 
 /* Summernote Lite seamless integration with Sticky Note themes */

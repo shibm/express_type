@@ -100,6 +100,15 @@ function createNoteWindow(note) {
     win.show();
   });
 
+  win.webContents.on('found-in-page', (_event, result) => {
+    if (!win.isDestroyed()) {
+      win.webContents.send('find:result', {
+        activeMatchOrdinal: result.activeMatchOrdinal || 0,
+        matches: result.matches || 0,
+      });
+    }
+  });
+
   // Persist window position & size on move/resize (debounced)
   let boundsTimer = null;
   const persistBounds = () => {
@@ -381,6 +390,22 @@ function registerIpcHandlers() {
 
   ipcMain.handle('knowledge:search', (_event, query, topK = 4) => {
     return knowledgeIndex.search(query, topK);
+  });
+
+  ipcMain.handle('find:inPage', (event, text, options = {}) => {
+    if (!text) {
+      event.sender.stopFindInPage('clearSelection');
+      return;
+    }
+    event.sender.findInPage(text, {
+      forward: options.forward !== false,
+      findNext: Boolean(options.findNext),
+      matchCase: false,
+    });
+  });
+
+  ipcMain.handle('find:stop', (event) => {
+    event.sender.stopFindInPage('clearSelection');
   });
 
   ipcMain.handle('live:status', () => transcriber.getStatus());

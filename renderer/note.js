@@ -30,6 +30,12 @@ const lookupInput = document.getElementById('lookup-input');
 const lookupResults = document.getElementById('lookup-results');
 const btnLookupMic = document.getElementById('btn-lookup-mic');
 const btnLookupClose = document.getElementById('btn-lookup-close');
+const findBar = document.getElementById('find-bar');
+const findInput = document.getElementById('find-input');
+const findCount = document.getElementById('find-count');
+const btnFindPrev = document.getElementById('btn-find-prev');
+const btnFindNext = document.getElementById('btn-find-next');
+const btnFindClose = document.getElementById('btn-find-close');
 
 let currentNote = null;
 let saveTimer = null;
@@ -783,9 +789,15 @@ btnLookupClose.addEventListener('click', () => toggleLookupPanel(false));
 
 function scheduleLookup() {
   clearTimeout(lookupTimer);
+  const q = (lookupInput.value || '').trim();
+  if (!q) {
+    runLocalLookup('');
+    return;
+  }
+  if (q.length < 2) return;
   lookupTimer = setTimeout(() => {
     runLocalLookup(lookupInput.value);
-  }, 80);
+  }, 300);
 }
 
 lookupInput.addEventListener('input', scheduleLookup);
@@ -1140,6 +1152,110 @@ document.addEventListener('keydown', (e) => {
   } else if (k === 'e') {
     e.preventDefault();
     toggleRichToolbar();
+  } else if (k === 'f') {
+    e.preventDefault();
+    openFindBar();
+  }
+});
+
+// --- Cmd+F / Ctrl+F Find inside the note (native Chromium findInPage) ---
+let findTimer = null;
+let lastFindQuery = '';
+
+function runFind(query, forward, isFollowUp) {
+  const q = query || '';
+  if (!q) {
+    lastFindQuery = '';
+    findCount.textContent = '';
+    window.stickyAPI.stopFindInPage();
+    return;
+  }
+
+  // Electron's findInPage: findNext=true starts a NEW session; findNext=false steps to next/prev match!
+  const isNewSession = !isFollowUp || q !== lastFindQuery;
+  lastFindQuery = q;
+  window.stickyAPI.findInPage(q, {
+    forward,
+    findNext: isNewSession,
+  });
+}
+
+function openFindBar() {
+  findBar.classList.remove('hidden');
+  const selected = window.getSelection()?.toString().trim();
+  if (selected && !selected.includes('\n') && selected.length <= 60) {
+    findInput.value = selected;
+  }
+  findInput.focus();
+  findInput.select();
+  if (findInput.value.trim().length >= 2) {
+    runFind(findInput.value, true, false);
+  }
+}
+
+function closeFindBar() {
+  clearTimeout(findTimer);
+  lastFindQuery = '';
+  findBar.classList.add('hidden');
+  findCount.textContent = '';
+  window.stickyAPI.stopFindInPage();
+  if (editor) editor.focus();
+}
+
+findInput.addEventListener('input', () => {
+  clearTimeout(findTimer);
+  const q = findInput.value;
+  if (!q) {
+    runFind('', true, false);
+    return;
+  }
+  if (q.length < 2) {
+    lastFindQuery = '';
+    findCount.textContent = '';
+    return;
+  }
+  findTimer = setTimeout(() => {
+    runFind(findInput.value, true, false);
+  }, 280);
+});
+
+findInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeFindBar();
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    clearTimeout(findTimer);
+    if (findInput.value) {
+      runFind(findInput.value, !e.shiftKey, true);
+    }
+  }
+});
+
+btnFindNext.addEventListener('click', () => {
+  if (findInput.value) {
+    runFind(findInput.value, true, true);
+    findInput.focus();
+  }
+});
+
+btnFindPrev.addEventListener('click', () => {
+  if (findInput.value) {
+    runFind(findInput.value, false, true);
+    findInput.focus();
+  }
+});
+
+btnFindClose.addEventListener('click', closeFindBar);
+
+window.stickyAPI.onFindResult(({ activeMatchOrdinal, matches }) => {
+  if (!findInput.value) {
+    findCount.textContent = '';
+    return;
+  }
+  findCount.textContent = matches > 0 ? `${activeMatchOrdinal} / ${matches}` : '0 / 0';
+  if (!findBar.classList.contains('hidden')) {
+    findInput.focus();
   }
 });
 
