@@ -1158,26 +1158,92 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// --- Cmd+F / Ctrl+F Find inside the note (native Chromium findInPage) ---
+// --- Cmd+F / Ctrl+F Find inside the note (CSS Custom Highlight API: zero DOM mutation) ---
 let findTimer = null;
-let lastFindQuery = '';
+let findRanges = [];
+let findActiveIndex = -1;
 
-function runFind(query, forward, isFollowUp) {
-  const q = query || '';
-  if (!q) {
-    lastFindQuery = '';
-    findCount.textContent = '';
-    window.stickyAPI.stopFindInPage();
+function clearFindHighlights() {
+  findRanges = [];
+  findActiveIndex = -1;
+  if (window.CSS && CSS.highlights) {
+    CSS.highlights.delete('find-all');
+    CSS.highlights.delete('find-active');
+  }
+}
+
+function applyFindHighlights(scrollToActive = true) {
+  if (!window.CSS || !CSS.highlights) return;
+
+  if (findRanges.length === 0) {
+    CSS.highlights.delete('find-all');
+    CSS.highlights.delete('find-active');
+    findCount.textContent = findInput.value.trim() ? '0 / 0' : '';
     return;
   }
 
-  // Electron's findInPage: findNext=true starts a NEW session; findNext=false steps to next/prev match!
-  const isNewSession = !isFollowUp || q !== lastFindQuery;
-  lastFindQuery = q;
-  window.stickyAPI.findInPage(q, {
-    forward,
-    findNext: isNewSession,
-  });
+  CSS.highlights.set('find-all', new Highlight(...findRanges));
+
+  const activeRange = findRanges[findActiveIndex];
+  if (activeRange) {
+    CSS.highlights.set('find-active', new Highlight(activeRange));
+    findCount.textContent = `${findActiveIndex + 1} / ${findRanges.length}`;
+
+    if (scrollToActive) {
+      const rect = activeRange.getBoundingClientRect();
+      const editorRect = editor.getBoundingClientRect();
+      const targetTop = editor.scrollTop + (rect.top - editorRect.top) - editorRect.height / 3;
+      editor.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+    }
+  }
+}
+
+function collectFindRanges(query) {
+  clearFindHighlights();
+  if (!editor) return;
+
+  const q = (query || '').trim().toLowerCase();
+  if (!q) {
+    findCount.textContent = '';
+    return;
+  }
+
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  const ranges = [];
+  let node;
+
+  while ((node = walker.nextNode())) {
+    const val = node.nodeValue;
+    if (!val) continue;
+    const lower = val.toLowerCase();
+    let startIdx = 0;
+    while (startIdx < lower.length) {
+      const foundIdx = lower.indexOf(q, startIdx);
+      if (foundIdx === -1) break;
+      const range = document.createRange();
+      range.setStart(node, foundIdx);
+      range.setEnd(node, foundIdx + q.length);
+      ranges.push(range);
+      startIdx = foundIdx + q.length;
+    }
+  }
+
+  findRanges = ranges;
+  findActiveIndex = ranges.length > 0 ? 0 : -1;
+  applyFindHighlights(true);
+}
+
+function stepFindMatch(delta) {
+  const q = findInput.value.trim();
+  if (!q) return;
+
+  if (findRanges.length === 0) {
+    collectFindRanges(q);
+    return;
+  }
+
+  findActiveIndex = (findActiveIndex + delta + findRanges.length) % findRanges.length;
+  applyFindHighlights(true);
 }
 
 function openFindBar() {
@@ -1189,33 +1255,33 @@ function openFindBar() {
   findInput.focus();
   findInput.select();
   if (findInput.value.trim().length >= 2) {
-    runFind(findInput.value, true, false);
+    collectFindRanges(findInput.value);
   }
 }
 
 function closeFindBar() {
   clearTimeout(findTimer);
-  lastFindQuery = '';
+  clearFindHighlights();
   findBar.classList.add('hidden');
   findCount.textContent = '';
-  window.stickyAPI.stopFindInPage();
   if (editor) editor.focus();
 }
 
 findInput.addEventListener('input', () => {
   clearTimeout(findTimer);
-  const q = findInput.value;
+  const q = findInput.value.trim();
   if (!q) {
-    runFind('', true, false);
+    clearFindHighlights();
+    findCount.textContent = '';
     return;
   }
   if (q.length < 2) {
-    lastFindQuery = '';
+    clearFindHighlights();
     findCount.textContent = '';
     return;
   }
   findTimer = setTimeout(() => {
-    runFind(findInput.value, true, false);
+    collectFindRanges(findInput.value);
   }, 280);
 });
 
@@ -1226,38 +1292,31 @@ findInput.addEventListener('keydown', (e) => {
   } else if (e.key === 'Enter') {
     e.preventDefault();
     clearTimeout(findTimer);
-    if (findInput.value) {
-      runFind(findInput.value, !e.shiftKey, true);
-    }
+    stepFindMatch(e.shiftKey ? -1 : 1);
+  } else if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    clearTimeout(findTimer);
+    stepFindMatch(1);
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    clearTimeout(findTimer);
+    stepFindMatch(-1);
   }
 });
 
+btnFindNext.addEventListener('mousedown', (e) => e.preventDefault());
 btnFindNext.addEventListener('click', () => {
-  if (findInput.value) {
-    runFind(findInput.value, true, true);
-    findInput.focus();
-  }
+  clearTimeout(findTimer);
+  stepFindMatch(1);
 });
 
+btnFindPrev.addEventListener('mousedown', (e) => e.preventDefault());
 btnFindPrev.addEventListener('click', () => {
-  if (findInput.value) {
-    runFind(findInput.value, false, true);
-    findInput.focus();
-  }
+  clearTimeout(findTimer);
+  stepFindMatch(-1);
 });
 
 btnFindClose.addEventListener('click', closeFindBar);
-
-window.stickyAPI.onFindResult(({ activeMatchOrdinal, matches }) => {
-  if (!findInput.value) {
-    findCount.textContent = '';
-    return;
-  }
-  findCount.textContent = matches > 0 ? `${activeMatchOrdinal} / ${matches}` : '0 / 0';
-  if (!findBar.classList.contains('hidden')) {
-    findInput.focus();
-  }
-});
 
 // Keep synced if updated externally
 window.stickyAPI.onNoteUpdated((updated) => {

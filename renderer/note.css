@@ -547,6 +547,17 @@ body[data-theme="dark"] .find-btn:hover {
   background: rgba(255, 255, 255, 0.12);
 }
 
+/* Native zero-DOM-mutation search highlights (CSS Custom Highlight API) */
+::highlight(find-all) {
+  background-color: rgba(250, 204, 21, 0.55);
+  color: #111827;
+}
+
+::highlight(find-active) {
+  background-color: #f97316;
+  color: #ffffff;
+}
+
 /* Summernote Lite seamless integration with Sticky Note themes */
 .editor-wrap .note-editor.note-frame {
   border: none !important;
