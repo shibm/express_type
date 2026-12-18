@@ -1,8 +1,8 @@
 const params = new URLSearchParams(window.location.search);
 const noteId = params.get('id');
 
-let editor = null; // Set to Summernote's .note-editable element on init
-const $summernoteHost = window.jQuery('#summernote-host');
+let editor = null; // Set to Quill's .ql-editor root element on init
+let quill = null;
 const saveStatus = document.getElementById('save-status');
 const btnNew = document.getElementById('btn-new');
 const btnColor = document.getElementById('btn-color');
@@ -58,39 +58,68 @@ function applyNoteState(note) {
     : 'Visible in Screen Share';
 }
 
-function initSummernote(initialHtml) {
-  $summernoteHost.summernote({
+function initQuill(initialHtml) {
+  quill = new window.Quill('#quill-editor', {
+    theme: 'snow',
     placeholder: 'Take a note...',
-    tabsize: 2,
-    disableResizeEditor: true,
-    dialogsInBody: true,
-    toolbar: [
-      ['style', ['style']],
-      ['font', ['bold', 'italic', 'underline', 'strikethrough', 'clear']],
-      ['fontsize', ['fontsize']],
-      ['color', ['color']],
-      ['para', ['ul', 'ol', 'paragraph']],
-      ['table', ['table']],
-      ['insert', ['link', 'picture', 'hr']],
-      ['view', ['codeview']],
-    ],
-    callbacks: {
-      onChange: () => {
-        if (!isHydrating) {
-          scheduleSave();
-        }
-      },
+    modules: {
+      toolbar: [
+        [{ header: [1, 2, 3, false] }],
+        ['bold', 'italic', 'underline', 'strike'],
+        [{ color: [] }, { background: [] }],
+        [{ list: 'ordered' }, { list: 'bullet' }, { list: 'check' }],
+        ['blockquote', 'code-block', 'code'],
+        ['link', 'clean'],
+      ],
     },
   });
 
-  editor = document.querySelector('.note-editable');
-  if (editor) {
-    editor.addEventListener('scroll', updateActiveOutlineOnScroll);
-  }
+  // Normalize pasted Google Docs large-font headings into real semantic H1/H2/H3 headers
+  quill.clipboard.addMatcher('P', (node, delta) => {
+    const text = (node.innerText || '').trim();
+    if (!text || text.length > 130 || text.endsWith(':') || text.endsWith(';') || /^(Q|A):/i.test(text)) {
+      return delta;
+    }
+
+    let maxPt = 0;
+    const spans = [node, ...node.querySelectorAll('span, b, strong')];
+    for (const el of spans) {
+      const fs = el.style?.fontSize || '';
+      const ptMatch = fs.match(/([\d.]+)\s*pt/i);
+      const pxMatch = fs.match(/([\d.]+)\s*px/i);
+      if (ptMatch) maxPt = Math.max(maxPt, Number.parseFloat(ptMatch[1]));
+      if (pxMatch) maxPt = Math.max(maxPt, Number.parseFloat(pxMatch[1]) * 0.75);
+    }
+
+    let headerLevel = null;
+    if (maxPt >= 17) headerLevel = 1;
+    else if (maxPt >= 14.5) headerLevel = 2;
+    else if (maxPt >= 12.5 && !text.endsWith('.')) headerLevel = 3;
+
+    if (headerLevel) {
+      delta.ops.forEach((op) => {
+        if (typeof op.insert === 'string' && op.insert.includes('\n')) {
+          op.attributes = { ...(op.attributes || {}), header: headerLevel };
+        }
+      });
+    }
+    return delta;
+  });
+
+  editor = quill.root;
+  editor.addEventListener('scroll', updateActiveOutlineOnScroll);
 
   isHydrating = true;
-  $summernoteHost.summernote('code', initialHtml || '');
+  if (initialHtml && initialHtml.trim()) {
+    quill.clipboard.dangerouslyPasteHTML(initialHtml);
+  }
   isHydrating = false;
+
+  quill.on('text-change', () => {
+    if (!isHydrating) {
+      scheduleSave();
+    }
+  });
 }
 
 async function init() {
@@ -99,25 +128,26 @@ async function init() {
   if (!note) return;
 
   applyNoteState(note);
-  initSummernote(note.content || '');
+  initQuill(note.content || '');
   refreshOutline();
-  $summernoteHost.summernote('focus');
+  quill.focus();
 }
 
 function scheduleSave() {
-  if (!editor) return;
+  if (!quill || !editor) return;
   saveStatus.textContent = 'Saving...';
   scheduleOutlineRefresh();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
-    const content = $summernoteHost.summernote('code');
-    const plainText = (editor.innerText || '').trim();
+    const content =
+      typeof quill.getSemanticHTML === 'function' ? quill.getSemanticHTML() : editor.innerHTML;
+    const plainText = quill.getText().trim();
     await window.stickyAPI.updateNote(noteId, { content, plainText });
     saveStatus.textContent = 'Saved';
   }, 300);
 }
 
-// Toggle Summernote toolbar (Aa / Cmd+E)
+// Toggle Quill toolbar (Aa / Cmd+E)
 function toggleRichToolbar(forceOpen) {
   const isHidden = document.body.classList.contains('toolbar-hidden');
   const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : isHidden;
@@ -663,13 +693,10 @@ function mergeLookupHits(noteHits, docHits, limit = 5) {
 }
 
 function insertSnippetIntoNote(text) {
-  if (!editor) return;
-  const block = document.createElement('div');
-  block.style.marginTop = (editor.innerText || '').trim() ? '8px' : '0';
-  block.style.whiteSpace = 'pre-wrap';
-  block.textContent = text;
-  editor.appendChild(block);
-
+  if (!quill || !editor) return;
+  const endIndex = Math.max(0, quill.getLength() - 1);
+  const prefix = endIndex > 0 ? '\n' : '';
+  quill.insertText(endIndex, `${prefix}${text}\n`, 'user');
   editor.scrollTop = editor.scrollHeight;
   scheduleSave();
 }

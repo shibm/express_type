@@ -8,7 +8,7 @@
     content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; img-src 'self' data: https:;"
   />
   <title>Sticky Note</title>
-  <link rel="stylesheet" href="../node_modules/summernote/dist/summernote-lite.min.css" />
+  <link rel="stylesheet" href="../node_modules/quill/dist/quill.snow.css" />
   <link rel="stylesheet" href="note.css" />
 </head>
 <body data-theme="yellow">
@@ -30,7 +30,7 @@
           </div>
         </div>
         <button id="btn-outline" class="icon-btn" data-tip="Document Outline" data-key="⌘O" aria-label="Toggle Document Outline">📑</button>
-        <button id="btn-editor-bar" class="icon-btn active" data-tip="Summernote Toolbar" data-key="⌘E" aria-label="Toggle Summernote Toolbar">Aa</button>
+        <button id="btn-editor-bar" class="icon-btn active" data-tip="Editor Toolbar" data-key="⌘E" aria-label="Toggle Editor Toolbar">Aa</button>
       </div>
 
       <div class="titlebar-right">
@@ -85,7 +85,7 @@
           <button id="btn-find-next" class="find-btn" title="Next Match (Enter)" aria-label="Next Match">↓</button>
           <button id="btn-find-close" class="find-btn" title="Close (Esc)" aria-label="Close Find">×</button>
         </div>
-        <div id="summernote-host"></div>
+        <div id="quill-editor"></div>
       </main>
     </div>
 
@@ -101,8 +101,7 @@
 
   <div id="app-tooltip" class="app-tooltip hidden" role="tooltip"></div>
 
-  <script src="../node_modules/jquery/dist/jquery.min.js"></script>
-  <script src="../node_modules/summernote/dist/summernote-lite.min.js"></script>
+  <script src="../node_modules/quill/dist/quill.js"></script>
   <script src="note.js"></script>
 </body>
 </html>
