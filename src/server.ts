@@ -30,6 +30,26 @@ async function main() {
     connection: native, taskQueue, activities, workflowsPath: require.resolve('./workflow')
   });
   const app = express();
+  app.get('/', (_req, res) => res.send(`<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hotel Offer Orchestrator</title>
+<style>
+  body { margin: 10vh auto; max-width: 36rem; padding: 0 1.5rem; font: 17px/1.6 system-ui; color: #173345; background: #f6faf9 }
+  h1 { line-height: 1.2 }
+  a { display: block; color: #00665d; padding: .8rem 0; border-bottom: 1px solid #cbdedb }
+</style>
+<main>
+  <h1>Hotel Offer Orchestrator</h1>
+  <p>Compare the lowest prices from two suppliers. Each link opens a JSON response.</p>
+  <a href="/api/hotels?city=delhi">All Delhi offers</a>
+  <a href="/api/hotels?city=delhi&amp;minPrice=5340&amp;maxPrice=5900">Delhi offers from 5,340 to 5,900</a>
+  <a href="/supplierA/hotels">Supplier A inventory</a>
+  <a href="/supplierB/hotels">Supplier B inventory</a>
+  <a href="/health">Supplier health</a>
+</main>
+</html>`));
   for (const id of ['A', 'B'] as const) {
     app.get('/supplier' + id + '/hotels', (req, res) => {
       if (process.env.DOWN_SUPPLIER === id) return res.sendStatus(503);
