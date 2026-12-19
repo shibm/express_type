@@ -26,6 +26,8 @@ Inspect workflows at [Temporal UI](http://localhost:8233) or run `docker compose
 
 ## API
 
+Open [Staywise](http://localhost:3000/) in a browser to compare rates, sort hotels, view supplier inventories and check service health. The routes below serve HTML when a browser requests it. Use the View JSON link, append `format=json` to the query, or send `Accept: application/json` for raw data. Prices are displayed in INR.
+
 All routes use GET.
 
 | Path | Result |

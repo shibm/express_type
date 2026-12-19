@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Staywise · Hotel offers</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="/"
+          ><svg viewBox="0 0 40 40" width="36" fill="currentColor">
+            <path d="M2 16 20 2l18 14v21H23V24h-6v13H2Z" />
+            <path
+              fill="white"
+              d="M15 16q5-1 5-7 1 6 6 7-5 1-6 6-1-5-5-6"
+            /></svg
+          >Staywise</a
+        >
+        <nav>
+          <a href="/">Hotel offers</a><a href="/supplierA/hotels">Supplier A</a
+          ><a href="/supplierB/hotels">Supplier B</a>
+        </nav>
+        <a class="health" href="/health"><i></i>System health</a>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="hero">
+        <div class="intro">
+          <small id="label"></small>
+          <h1></h1>
+          <p id="description"></p>
+        </div>
+      </section>
+      <form id="search">
+        <label
+          ><span data-icon="pin"></span>City<input
+            name="city"
+            value="Delhi"
+            required
+            maxlength="100"
+            placeholder="Enter a city"
+        /></label>
+        <label class="price"
+          ><span>₹</span>Min price<input
+            type="number"
+            step="any"
+            min="0"
+            name="minPrice"
+            placeholder="No minimum"
+        /></label>
+        <label class="price"
+          ><span>₹</span>Max price<input
+            type="number"
+            step="any"
+            min="0"
+            name="maxPrice"
+            placeholder="No maximum"
+        /></label>
+        <button><span data-icon="search"></span>Search</button>
+      </form>
+      <section class="toolbar">
+        <div>
+          <h2></h2>
+          <p id="summary" aria-live="polite"></p>
+        </div>
+        <div class="tools">
+          <button id="reset" hidden>Clear filters</button
+          ><select id="sort" aria-label="Sort offers">
+            <option value="low">Price: Low to high</option>
+            <option value="high">Price: High to low</option>
+            <option value="name">Hotel name: A–Z</option></select
+          ><button id="refresh" hidden>Refresh</button>
+        </div>
+      </section>
+      <div id="results"></div>
+      <footer>
+        <span>Staywise · Mock hotel inventory</span
+        ><a id="json" target="_blank" rel="noopener">View JSON ↗</a>
+      </footer>
+    </main>
+  </body>
+</html>

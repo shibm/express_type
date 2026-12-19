@@ -10,6 +10,7 @@ FROM node:24-bookworm-slim
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY public ./public
 USER node
 ENV HOST=0.0.0.0
 EXPOSE 3000
